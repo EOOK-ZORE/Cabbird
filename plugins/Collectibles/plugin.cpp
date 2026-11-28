@@ -701,7 +701,15 @@ void CABBIRD_CALL Update(void* raw, double) noexcept {
                 return;
             }
             c.collector.CancelScan(c.il2cpp);
-            Fail(c, Failure::Player, StatusDetail("player.snapshot", playerStatus)); ScanLog(c); Publish(c); return;
+            // The snapshot's own reason names the failed binding step; without it every cause
+            // collapsed into "status=3" and the log could not tell a missing EntityManager from
+            // an unreadable p_instance.
+            std::string playerDetail = StatusDetail("player.snapshot", playerStatus);
+            if (player.reason[0] != '\0') {
+                playerDetail.append(" hostReason=");
+                playerDetail.append(player.reason);
+            }
+            Fail(c, Failure::Player, playerDetail); ScanLog(c); Publish(c); return;
         }
         if (c.manualRequested.exchange(false)) {
             const auto requested = c.manualTarget.exchange(0);
