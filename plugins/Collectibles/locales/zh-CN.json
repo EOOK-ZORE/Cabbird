@@ -7,7 +7,7 @@
     "settings.chests": "宝箱",
     "settings.collections": "收集物",
     "settings.ready": "等待可交互（秒）",
-    "settings.settle": "传送后等待上限（秒，60 起随机）",
+    "settings.settle": "传送后等待上限（秒，0 起随机）",
     "settings.early_skip_empty": "提前跳过从未出现的点位（加载慢时可能误跳）",
     "settings.skip_complete_chests": "跳过已完成的宝箱",
     "settings.start_index": "从第几个目标开始",

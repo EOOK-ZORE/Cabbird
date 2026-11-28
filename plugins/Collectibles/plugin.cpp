@@ -23,11 +23,11 @@ using namespace collectibles;
 using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 constexpr auto kConfig = "settings";
-constexpr auto kSchema = R"({"type":"object","required":["chests","collections","settleSeconds"],"additionalProperties":false,"properties":{"chests":{"type":"integer","minimum":0,"maximum":1},"collections":{"type":"integer","minimum":0,"maximum":1},"settleSeconds":{"type":"number","minimum":60,"maximum":180},"page":{"type":"integer","minimum":0,"maximum":1000000},"categories":{"type":"array","items":{"type":"integer","minimum":0},"maxItems":64},"readySeconds":{"type":"number","minimum":4,"maximum":30},"skipCompleteChests":{"type":"integer","minimum":0,"maximum":1},"startIndex":{"type":"integer","minimum":1,"maximum":1000000},"earlySkipEmpty":{"type":"integer","minimum":0,"maximum":1}}})";
+constexpr auto kSchema = R"({"type":"object","required":["chests","collections","settleSeconds"],"additionalProperties":false,"properties":{"chests":{"type":"integer","minimum":0,"maximum":1},"collections":{"type":"integer","minimum":0,"maximum":1},"settleSeconds":{"type":"number","minimum":0,"maximum":180},"page":{"type":"integer","minimum":0,"maximum":1000000},"categories":{"type":"array","items":{"type":"integer","minimum":0},"maxItems":64},"readySeconds":{"type":"number","minimum":4,"maximum":30},"skipCompleteChests":{"type":"integer","minimum":0,"maximum":1},"startIndex":{"type":"integer","minimum":1,"maximum":1000000},"earlySkipEmpty":{"type":"integer","minimum":0,"maximum":1}}})";
 struct Settings {
     int chests{1}, collections{1};
-    // Upper bound of the per-target settle wait; the lower bound is fixed at 60 s and the value
-    // drawn for every target is uniform in [60, settleSeconds].
+    // Upper bound of the per-target settle wait; the lower bound is fixed at 0 and the value
+    // drawn for every target is uniform in [0, settleSeconds].
     float settleSeconds{180.f};
     // How long a target gets to become interactable after arrival, so a slow AOI load is not skipped.
     float readySeconds{10.f};
@@ -55,7 +55,7 @@ void from_json(const Json& j, Settings& s) { j.at("chests").get_to(s.chests); j.
 bool Valid(const Settings& s) {
     if (s.categories.size() > 64) return false;
     return (s.chests == 0 || s.chests == 1) && (s.collections == 0 || s.collections == 1) &&
-        std::isfinite(s.settleSeconds) && s.settleSeconds >= 60 && s.settleSeconds <= 180 &&
+        std::isfinite(s.settleSeconds) && s.settleSeconds >= 0 && s.settleSeconds <= 180 &&
         std::isfinite(s.readySeconds) && s.readySeconds >= 4 && s.readySeconds <= 30 &&
         (s.skipCompleteChests == 0 || s.skipCompleteChests == 1) && s.startIndex >= 1 && s.startIndex <= 1000000 &&
         (s.earlySkipEmpty == 0 || s.earlySkipEmpty == 1) &&
@@ -562,11 +562,11 @@ CabbirdStatusV1 Execute(Work& work, const CabbirdIl2CppApiV1& api) {
                 c.game.phase = Phase::Settling;
                 target.route = RouteState::Waiting; Changed(c, c.game.visited);
                 // A fixed short settle is what made the run race the scene: every target is now
-                // waited on for a uniform [60, settleSeconds] window, and the readiness deadline is
+                // waited on for a uniform [0, settleSeconds] window, and the readiness deadline is
                 // pushed past that window so a long settle does not expire the interaction slot.
                 const auto options = c.options.load();
                 const float upper = options ? options->settleSeconds : 180.f;
-                const float wait = std::uniform_real_distribution<float>(60.f, std::max(60.f, upper))(c.rng);
+                const float wait = std::uniform_real_distribution<float>(0.f, std::max(0.f, upper))(c.rng);
                 c.settled = now + std::chrono::duration_cast<Clock::duration>(
                     std::chrono::duration<double>(wait));
                 c.deadline = c.settled + std::chrono::duration_cast<Clock::duration>(
@@ -831,7 +831,7 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
         const auto before = c.settings;
         c.ui->checkbox(c.ui->user, StringView(c.text.Text("settings.chests", "Chests")), &c.settings.chests);
         c.ui->checkbox(c.ui->user, StringView(c.text.Text("settings.collections", "Collectibles")), &c.settings.collections);
-        c.ui->slider_float(c.ui->user, StringView(c.text.Text("settings.settle", "Wait after teleport (seconds, random 60 to this)")), &c.settings.settleSeconds, 60, 180);
+        c.ui->slider_float(c.ui->user, StringView(c.text.Text("settings.settle", "Wait after teleport (seconds, random 0 to this)")), &c.settings.settleSeconds, 0, 180);
         c.ui->slider_float(c.ui->user, StringView(c.text.Text("settings.ready", "Wait until the target is interactable (seconds)")), &c.settings.readySeconds, 4, 30);
         // Only meaningful while chest scanning is on.
         if (c.settings.chests != 0)
