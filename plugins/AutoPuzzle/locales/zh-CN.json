@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "messages": {
+    "window.title": "自动解谜",
+    "plugin.description": "扩展附近谜题加载范围，调用原生方法完成解谜",
+    "settings.enabled": "启用自动解谜",
+    "settings.puzzle-distance": "解谜距离（米）",
+    "settings.triggers": "解谜触发器",
+    "settings.altars": "火坛",
+    "settings.turntables": "转盘",
+    "settings.guarantees": "解谜兜底",
+    "settings.push-box": "推箱子",
+    "settings.jigsaw": "拼图",
+    "settings.repairs": "打开附近修理确认",
+    "settings.distance": "修理距离（米）"
+  }
+}

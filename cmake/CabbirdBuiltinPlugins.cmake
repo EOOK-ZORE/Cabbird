@@ -92,7 +92,7 @@ cabbird_add_plugin(BetterPose
     PACKAGE_NAME BetterPose)
 target_link_libraries(BetterPose PRIVATE nlohmann_json::nlohmann_json)
 if(WIN32)
-    target_link_libraries(BetterPose PRIVATE ole32 shell32 uuid)
+    target_link_libraries(BetterPose PRIVATE ole32 shell32 uuid winmm)
 endif()
 target_compile_options(BetterPose PRIVATE /utf-8)
 
@@ -107,6 +107,18 @@ cabbird_add_plugin(NoSkillCD
     SOURCES plugins/NoSkillCD/plugin.cpp
     MANIFEST plugins/NoSkillCD/manifest.json
     PACKAGE_NAME NoSkillCD)
+
+cabbird_add_plugin(AutoPuzzle
+    SOURCES plugins/AutoPuzzle/plugin.cpp
+    MANIFEST plugins/AutoPuzzle/manifest.json
+    PACKAGE_NAME AutoPuzzle)
+target_link_libraries(AutoPuzzle PRIVATE nlohmann_json::nlohmann_json)
+
+cabbird_add_plugin(AutoLoot
+    SOURCES plugins/AutoLoot/plugin.cpp
+    MANIFEST plugins/AutoLoot/manifest.json
+    PACKAGE_NAME AutoLoot)
+target_link_libraries(AutoLoot PRIVATE nlohmann_json::nlohmann_json)
 
 endif()
 

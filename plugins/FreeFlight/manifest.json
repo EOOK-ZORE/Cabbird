@@ -5,7 +5,7 @@
   "author": "Cabbird",
   "license": "AGPL-3.0-only",
   "version": "1.0.0",
-  "description": "Camera-relative controlled-player flight using the verified native movement controller. Disabled by default; the backtick/tilde key (left of 1) toggles flight. Enabled state, flight speed and the customizable hotkey persist.",
+  "description": "Camera-relative flight with optional wall traversal and local position recovery protection. Flight starts disabled; no clip starts enabled. The backtick/tilde key (left of 1) toggles flight. Flight settings and the customizable hotkey persist.",
   "entry": "plugin.dll",
   "api": {"major": 1, "minMinor": 0, "maxMinor": 0},
   "games": ["ap"],

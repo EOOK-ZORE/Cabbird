@@ -842,6 +842,45 @@ const ReferenceBone* FindRefBone(const ReferenceSkeleton& ref, std::string_view 
     return nullptr;
 }
 
+bool IsTrackAnimated(const VmdBoneTrack* tr) noexcept {
+    if (!tr || tr->keys.empty()) return false;
+    for (const auto& k : tr->keys) {
+        if (std::fabs(k.rotation.x) > 1e-5 || std::fabs(k.rotation.y) > 1e-5 ||
+            std::fabs(k.rotation.z) > 1e-5 || k.position.LengthSq() > 1e-10) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t EffectiveMaxVmdFrame(const VmdDocument& vmd) noexcept {
+    // Bone animation defines the motion timeline whenever present (matching Anomaly's
+    // bone_frame_range). Trailing zero-weight lip-sync/morph padding or un-animated
+    // identity bone stubs past the real dance end must not inflate the duration with
+    // empty frozen frames.
+    uint32_t maxBone = 0;
+    for (const auto& t : vmd.boneTracks) {
+        if (t.keys.empty() || !IsTrackAnimated(&t)) continue;
+        maxBone = std::max(maxBone, t.keys.back().frame);
+    }
+    if (maxBone > 0) return maxBone;
+
+    // Fallback for morph-only VMDs (or single-frame VPD poses): find the last morph key
+    // that carries a non-zero weight or transitions back to zero.
+    uint32_t maxMorph = 0;
+    for (const auto& m : vmd.morphTracks) {
+        for (size_t i = 0; i < m.keys.size(); ++i) {
+            const float w = m.keys[i].weight;
+            const bool active = std::fabs(w) > 1e-4f ||
+                                (i > 0 && std::fabs(m.keys[i - 1].weight - w) > 1e-4f);
+            if (active) {
+                maxMorph = std::max(maxMorph, m.keys[i].frame);
+            }
+        }
+    }
+    return maxMorph;
+}
+
 }  // namespace
 
 // ---- Public API Implementations ---------------------------------------------
@@ -1493,14 +1532,16 @@ VmdCompatibilityReport AnalyzeVmdCompatibility(const VmdDocument& vmd) {
     rep.boneTrackCount = static_cast<uint32_t>(vmd.boneTracks.size());
     rep.morphTrackCount = static_cast<uint32_t>(vmd.morphTracks.size());
     rep.cameraKeyCount = static_cast<uint32_t>(vmd.cameraKeys.size());
-    rep.frameCount = std::max(vmd.maxBoneFrame, vmd.maxMorphFrame) + 1;
+    rep.frameCount = EffectiveMaxVmdFrame(vmd) + 1;
 
-    std::unordered_set<std::string> present;
+    std::unordered_set<std::string> animated;
     for (const auto& t : vmd.boneTracks) {
         rep.boneKeyCount += static_cast<uint32_t>(t.keys.size());
-        present.insert(CanonicalMmdBoneName(t.name));
+        if (IsTrackAnimated(&t)) {
+            animated.insert(CanonicalMmdBoneName(t.name));
+        }
     }
-    auto has = [&](const char* name) { return present.count(CanonicalMmdBoneName(name)) != 0; };
+    auto has = [&](const char* name) { return animated.count(CanonicalMmdBoneName(name)) != 0; };
 
     rep.hasFootIk = has("左足ＩＫ") || has("右足ＩＫ"); // i18n-data
     rep.hasCompleteLegFk =
@@ -1574,6 +1615,9 @@ bool BuildUnityMotion(const VmdDocument& vmd,
         const auto it = trackMap.find(CanonicalMmdBoneName(name));
         return (it != trackMap.end()) ? it->second : nullptr;
     };
+    auto hasAnimTrack = [&](std::string_view name) -> bool {
+        return IsTrackAnimated(findTrack(name));
+    };
 
     // Build source-side IkPose solver.
     IkPose ikPose;
@@ -1588,6 +1632,31 @@ bool BuildUnityMotion(const VmdDocument& vmd,
                          (options.ikMode == IkMode::ForceOn ||
                           (options.ikMode == IkMode::FollowMotion && out.report.hasFootIk));
 
+    // Precompute reference MMD bone directions in MMD space and character space.
+    std::unordered_map<std::string, Vec3> refDirInMmd;
+    std::unordered_map<std::string, Vec3> refDirInChar;
+    for (const auto& rb : reference.bones) {
+        Vec3 dir{};
+        if (rb.tailBone >= 0 && static_cast<size_t>(rb.tailBone) < reference.bones.size()) {
+            dir = reference.bones[static_cast<size_t>(rb.tailBone)].position - rb.position;
+        } else if (rb.tailOffset.LengthSq() > 1e-6) {
+            dir = rb.tailOffset;
+        } else {
+            for (const auto& child : reference.bones) {
+                if (child.parent == static_cast<int32_t>(rb.index)) {
+                    dir = child.position - rb.position;
+                    if (dir.LengthSq() > 1e-6) break;
+                }
+            }
+        }
+        if (dir.LengthSq() > 1e-6) {
+            const Vec3 unitMmd = dir.Normalized();
+            const std::string canon = CanonicalMmdBoneName(rb.name);
+            refDirInMmd.emplace(canon, unitMmd);
+            refDirInChar.emplace(canon, A.Rotate(unitMmd));
+        }
+    }
+
     // Build mapping table: target bone index -> MMD source chain (prefixInverse, sources, inverse).
     struct BoneMappingEntry {
         int targetIndex{-1};
@@ -1596,6 +1665,8 @@ bool BuildUnityMotion(const VmdDocument& vmd,
         std::vector<std::string> prefixInverse;
         std::vector<std::string> sources;
         std::vector<std::string> inverse;
+        std::string axialTwistSource;  // optional MMD twist bone projected strictly to 1D axial twist
+        Vec3 axialTwistMmdAxis{};
         bool allowDirectionAlign{false};
     };
     std::vector<BoneMappingEntry> table;
@@ -1605,16 +1676,19 @@ bool BuildUnityMotion(const VmdDocument& vmd,
                           std::vector<std::string> prefixInv,
                           std::vector<std::string> sources,
                           std::vector<std::string> inv,
-                          bool alignDir) {
+                          bool alignDir,
+                          std::string axialTwistSrc = {},
+                          Vec3 axialTwistAxis = {}) {
         const int idx = rig.BoneOf(role);
         if (idx < 0 || usedTargetBones.count(idx) != 0) return;
         usedTargetBones.insert(idx);
-        table.push_back({idx, role, part, std::move(prefixInv), std::move(sources), std::move(inv), alignDir});
+        table.push_back({idx, role, part, std::move(prefixInv), std::move(sources), std::move(inv),
+                         std::move(axialTwistSrc), axialTwistAxis, alignDir});
     };
 
-    const bool hasGroove = findTrack("グルーブ") != nullptr; // i18n-data
-    const bool hasWaist = findTrack("腰") != nullptr; // i18n-data
-    const bool hasHip = findTrack("下半身") != nullptr; // i18n-data
+    const bool hasGroove = hasAnimTrack("グルーブ"); // i18n-data
+    const bool hasWaist = hasAnimTrack("腰"); // i18n-data
+    const bool hasHip = hasAnimTrack("下半身"); // i18n-data
     const bool distinctRootAndPelvis = (rig.BoneOf(TargetRole::Root) >= 0 &&
                                         rig.BoneOf(TargetRole::Pelvis) >= 0 &&
                                         rig.BoneOf(TargetRole::Root) != rig.BoneOf(TargetRole::Pelvis));
@@ -1648,7 +1722,7 @@ bool BuildUnityMotion(const VmdDocument& vmd,
 
         std::vector<std::string> upperSources;
         for (const char* s : {"上半身", "上半身1", "上半身2", "上半身3"}) { // i18n-data
-            if (findTrack(s) != nullptr) upperSources.emplace_back(s);
+            if (hasAnimTrack(s)) upperSources.emplace_back(s);
         }
         if (upperSources.empty()) upperSources.emplace_back("上半身"); // i18n-data
 
@@ -1660,16 +1734,16 @@ bool BuildUnityMotion(const VmdDocument& vmd,
             addMapping(availSpines[0], MotionPart::Spine, hipCancel, s0, {}, false);
             addMapping(availSpines[1], MotionPart::Spine, {}, s1, {}, false);
         } else if (availSpines.size() >= 3) {
-            // Map 上半身 -> Spine, 上半身1 (if present) -> Spine1, 上半身2/3 -> Spine1/Spine2
+            // Map 上半身 -> Spine, 上半身1 (if animated) -> Spine1, 上半身2/3 -> Spine1/Spine2
             std::vector<std::string> b0, b1, b2;
             b0.push_back("上半身"); // i18n-data
-            if (findTrack("上半身1") != nullptr) { // i18n-data
+            if (hasAnimTrack("上半身1")) { // i18n-data
                 b1.push_back("上半身1"); // i18n-data
-                if (findTrack("上半身2") != nullptr) b2.push_back("上半身2"); // i18n-data
-                if (findTrack("上半身3") != nullptr) b2.push_back("上半身3"); // i18n-data
+                if (hasAnimTrack("上半身2")) b2.push_back("上半身2"); // i18n-data
+                if (hasAnimTrack("上半身3")) b2.push_back("上半身3"); // i18n-data
             } else {
-                if (findTrack("上半身2") != nullptr) b1.push_back("上半身2"); // i18n-data
-                if (findTrack("上半身3") != nullptr) b2.push_back("上半身3"); // i18n-data
+                if (hasAnimTrack("上半身2")) b1.push_back("上半身2"); // i18n-data
+                if (hasAnimTrack("上半身3")) b2.push_back("上半身3"); // i18n-data
             }
             addMapping(availSpines[0], MotionPart::Spine, hipCancel, b0, {}, false);
             addMapping(availSpines[1], MotionPart::Spine, {}, b1, {}, false);
@@ -1727,8 +1801,8 @@ bool BuildUnityMotion(const VmdDocument& vmd,
         const TargetRole rFore  = side == 0 ? TargetRole::ForearmL : TargetRole::ForearmR;
         const TargetRole rHand  = side == 0 ? TargetRole::HandL : TargetRole::HandR;
 
-        const bool hasShoulderP = findTrack(jp + "肩P") != nullptr; // i18n-data
-        const bool hasShoulderC = findTrack(jp + "肩C") != nullptr; // i18n-data
+        const bool hasShoulderP = hasAnimTrack(jp + "肩P"); // i18n-data
+        const bool hasShoulderC = hasAnimTrack(jp + "肩C"); // i18n-data
 
         // Keep clavicle's own anatomical rest slope (do NOT direction-align to Miku's -23.5 deg shoulder drop).
         std::vector<std::string> clavSources;
@@ -1741,44 +1815,63 @@ bool BuildUnityMotion(const VmdDocument& vmd,
         std::vector<std::string> armSources;
         if (hasShoulderC) armSources.push_back(jp + "肩C"); // i18n-data
         armSources.push_back(jp + "腕"); // i18n-data
-        // Always fold 腕捩 into UpperArm so Forearm and Hand inherit 100% of authored upper-arm twist.
-        if (findTrack(jp + "腕捩") != nullptr) { // i18n-data
-            armSources.push_back(jp + "腕捩"); // i18n-data
+        // Project 腕捩 strictly onto 1D axial twist around the upper-arm axis so off-axis
+        // keys in 腕捩 never swing the elbow sideways into the torso.
+        std::string armTwistSrc;
+        Vec3 armTwistAxis = Vec3{(side == 0) ? 0.8 : -0.8, -0.6, 0.0}.Normalized();
+        if (hasAnimTrack(jp + "腕捩")) { // i18n-data
+            armTwistSrc = jp + "腕捩"; // i18n-data
+            if (const auto rit = refDirInMmd.find(CanonicalMmdBoneName(jp + "腕")); rit != refDirInMmd.end()) { // i18n-data
+                armTwistAxis = rit->second;
+            }
         }
-        addMapping(rUpArm, MotionPart::Arm, armPrefixInv, armSources, {}, true);
+        addMapping(rUpArm, MotionPart::Arm, armPrefixInv, armSources, {}, true,
+                   std::move(armTwistSrc), armTwistAxis);
 
-        const bool hasLeafForeTwist = !leafForearmTwists[static_cast<size_t>(side)].empty();
-        const bool hasHandTwistTrack = findTrack(jp + "手捩") != nullptr; // i18n-data
+        const bool hasHandTwistTrack = hasAnimTrack(jp + "手捩"); // i18n-data
 
-        std::vector<std::string> foreSources{jp + "ひじ"}; // i18n-data
-        if (!hasLeafForeTwist && hasHandTwistTrack) {
-            foreSources.push_back(jp + "手捩"); // i18n-data
-        }
-        addMapping(rFore, MotionPart::Arm, {}, foreSources, {}, true);
+        // Never fold raw 3D 手捩 into Forearm: off-axis rotations in 手捩 swing the entire
+        // forearm bone away from the elbow hinge and push the wrist into the body/skirt.
+        // Place 手捩 on Hand (preserving wrist roll/bend without moving the wrist joint),
+        // while leaf ForearmTwist helpers share 50%/25% of its 1D axial twist.
+        addMapping(rFore, MotionPart::Arm, {}, {jp + "ひじ"}, {}, true); // i18n-data
 
         std::vector<std::string> handSources;
-        if (hasLeafForeTwist && hasHandTwistTrack) {
+        if (hasHandTwistTrack) {
             handSources.push_back(jp + "手捩"); // i18n-data
         }
         handSources.push_back(jp + "手首"); // i18n-data
         addMapping(rHand, MotionPart::Hand, {}, handSources, {}, false);
 
-        // Legs: prefer 足D/ひざD/足首D/足先EX when present (without IK solving over base 足).
+        // Legs: MMD semi-standard 足D/ひざD/足首D inherit 100% rotation from 足/ひざ/足首
+        // (付与親 = 1.0) and compose additively even while 足ＩＫ is active. Always compose
+        // animated D tracks on top of base tracks instead of dropping them when solveIk is on.
         const TargetRole rThigh = side == 0 ? TargetRole::ThighL : TargetRole::ThighR;
         const TargetRole rCalf  = side == 0 ? TargetRole::CalfL : TargetRole::CalfR;
         const TargetRole rFoot  = side == 0 ? TargetRole::FootL : TargetRole::FootR;
         const TargetRole rToe   = side == 0 ? TargetRole::ToeL : TargetRole::ToeR;
 
-        const bool useLegD = !solveIk && (findTrack(jp + "足D") != nullptr); // i18n-data
+        const bool hasThighD = hasAnimTrack(jp + "足D"); // i18n-data
+        const bool hasCalfD  = hasAnimTrack(jp + "ひざD"); // i18n-data
+        const bool hasFootD  = hasAnimTrack(jp + "足首D"); // i18n-data
+        const bool hasToeEx  = hasAnimTrack(jp + "足先EX"); // i18n-data
+
         std::vector<std::string> thighSources;
         if (!options.hipOnPelvis && hasHip) thighSources.push_back("下半身"); // i18n-data
-        thighSources.push_back(useLegD ? (jp + "足D") : (jp + "足")); // i18n-data
+        thighSources.push_back(jp + "足"); // i18n-data
+        if (hasThighD) thighSources.push_back(jp + "足D"); // i18n-data
         addMapping(rThigh, MotionPart::Leg, {}, thighSources, {}, false);
-        addMapping(rCalf, MotionPart::Leg, {}, {useLegD ? (jp + "ひざD") : (jp + "ひざ")}, {}, false); // i18n-data
-        addMapping(rFoot, MotionPart::Leg, {}, {useLegD ? (jp + "足首D") : (jp + "足首")}, {}, false); // i18n-data
+
+        std::vector<std::string> calfSources{jp + "ひざ"}; // i18n-data
+        if (hasCalfD) calfSources.push_back(jp + "ひざD"); // i18n-data
+        addMapping(rCalf, MotionPart::Leg, {}, calfSources, {}, false);
+
+        std::vector<std::string> footSources{jp + "足首"}; // i18n-data
+        if (hasFootD) footSources.push_back(jp + "足首D"); // i18n-data
+        addMapping(rFoot, MotionPart::Leg, {}, footSources, {}, false);
 
         std::vector<std::string> toeSources;
-        if (findTrack(jp + "足先EX") != nullptr) toeSources.push_back(jp + "足先EX"); // i18n-data
+        if (hasToeEx) toeSources.push_back(jp + "足先EX"); // i18n-data
         toeSources.push_back(jp + "つま先"); // i18n-data
         addMapping(rToe, MotionPart::Leg, {}, toeSources, {}, false);
 
@@ -1823,27 +1916,6 @@ bool BuildUnityMotion(const VmdDocument& vmd,
     std::vector<Quat> restLocal(nBones, Quat::Identity());
     for (size_t i = 0; i < nBones; ++i) {
         restLocal[i] = target.bones[i].restLocalRot;
-    }
-
-    // Precompute reference MMD bone directions in character space.
-    std::unordered_map<std::string, Vec3> refDirInChar;
-    for (const auto& rb : reference.bones) {
-        Vec3 dir{};
-        if (rb.tailBone >= 0 && static_cast<size_t>(rb.tailBone) < reference.bones.size()) {
-            dir = reference.bones[static_cast<size_t>(rb.tailBone)].position - rb.position;
-        } else if (rb.tailOffset.LengthSq() > 1e-6) {
-            dir = rb.tailOffset;
-        } else {
-            for (const auto& child : reference.bones) {
-                if (child.parent == static_cast<int32_t>(rb.index)) {
-                    dir = child.position - rb.position;
-                    if (dir.LengthSq() > 1e-6) break;
-                }
-            }
-        }
-        if (dir.LengthSq() > 1e-6) {
-            refDirInChar.emplace(CanonicalMmdBoneName(rb.name), A.Rotate(dir.Normalized()));
-        }
     }
 
     std::unordered_map<int, size_t> targetToTableIdx;
@@ -1983,7 +2055,12 @@ bool BuildUnityMotion(const VmdDocument& vmd,
                 }
             }
         }
-        const char* pelSrc = hasWaist ? "腰" : (hasHip ? "下半身" : nullptr); // i18n-data
+        const char* pelSrc = nullptr;
+        if (hasWaist && FindRefBone(reference, "腰") != nullptr) { // i18n-data
+            pelSrc = "腰"; // i18n-data
+        } else if (hasHip && FindRefBone(reference, "下半身") != nullptr) { // i18n-data
+            pelSrc = "下半身"; // i18n-data
+        }
         if (pelSrc && (upperMoves || posSpan(pelSrc) > 1e-6)) {
             for (size_t s = 0; s < namedChain.size(); ++s) {
                 if (namedChain[s].first == pelSrc) { rootEnd = s; break; }
@@ -2002,6 +2079,7 @@ bool BuildUnityMotion(const VmdDocument& vmd,
         size_t thighTrackIdx{0}, calfTrackIdx{0}, footTrackIdx{0};
         size_t srcHip{0}, srcKnee{0}, srcAnkle{0};
         size_t waistIdx{0};
+        size_t pelvisYawIdx{0};
         bool haveWaist{};
         Vec3 hipFromWaistRest{};
         double thighLen{};
@@ -2037,12 +2115,15 @@ bool BuildUnityMotion(const VmdDocument& vmd,
                 continue;
             }
             if (!isAncestorOf(thigh, calf) || !isAncestorOf(calf, foot)) continue;
-            const ReferenceBone* srcHip   = FindRefBone(reference, jp + "足"); // i18n-data
-            if (!srcHip) srcHip = FindRefBone(reference, jp + "足D"); // i18n-data
-            const ReferenceBone* srcKnee  = FindRefBone(reference, jp + "ひざ"); // i18n-data
-            if (!srcKnee) srcKnee = FindRefBone(reference, jp + "ひざD"); // i18n-data
-            const ReferenceBone* srcAnkle = FindRefBone(reference, jp + "足首"); // i18n-data
-            if (!srcAnkle) srcAnkle = FindRefBone(reference, jp + "足首D"); // i18n-data
+            const bool pureFkLegD = !solveIk &&
+                                    !hasAnimTrack(jp + "足") && !hasAnimTrack(jp + "ひざ") && // i18n-data
+                                    (hasAnimTrack(jp + "足D") || hasAnimTrack(jp + "ひざD")); // i18n-data
+            const ReferenceBone* srcHip   = FindRefBone(reference, pureFkLegD ? (jp + "足D") : (jp + "足")); // i18n-data
+            if (!srcHip) srcHip = FindRefBone(reference, pureFkLegD ? (jp + "足") : (jp + "足D")); // i18n-data
+            const ReferenceBone* srcKnee  = FindRefBone(reference, pureFkLegD ? (jp + "ひざD") : (jp + "ひざ")); // i18n-data
+            if (!srcKnee) srcKnee = FindRefBone(reference, pureFkLegD ? (jp + "ひざ") : (jp + "ひざD")); // i18n-data
+            const ReferenceBone* srcAnkle = FindRefBone(reference, pureFkLegD ? (jp + "足首D") : (jp + "足首")); // i18n-data
+            if (!srcAnkle) srcAnkle = FindRefBone(reference, pureFkLegD ? (jp + "足首") : (jp + "足首D")); // i18n-data
             if (!srcHip || !srcKnee || !srcAnkle) continue;
 
             // Measure actual segment lengths & local bone axes directly from the Unity target skeleton.
@@ -2074,6 +2155,12 @@ bool BuildUnityMotion(const VmdDocument& vmd,
             if (!rootTrackName.empty()) {
                 if (const ReferenceBone* waist = FindRefBone(reference, rootTrackName)) {
                     ls.waistIdx = waist->index;
+                    ls.pelvisYawIdx = waist->index;
+                    if (options.hipOnPelvis && hasHip) {
+                        if (const ReferenceBone* hipB = FindRefBone(reference, "下半身")) { // i18n-data
+                            ls.pelvisYawIdx = hipB->index;
+                        }
+                    }
                     ls.haveWaist = true;
                     ls.hipFromWaistRest = srcHip->position - waist->position;
                 }
@@ -2139,7 +2226,7 @@ bool BuildUnityMotion(const VmdDocument& vmd,
 
     // ---- Prepare Output Frame Buffers ----
     const double fps = (options.fps > 1.0 && options.fps <= 120.0) ? options.fps : 30.0;
-    const uint32_t maxVmdFrame = std::max(vmd.maxBoneFrame, vmd.maxMorphFrame);
+    const uint32_t maxVmdFrame = EffectiveMaxVmdFrame(vmd);
     const double durationSec = static_cast<double>(maxVmdFrame) / 30.0;
     const uint32_t frameCount = std::clamp<uint32_t>(
         static_cast<uint32_t>(std::llround(durationSec * fps)) + 1u, 1u, kMaxRetargetFrames);
@@ -2286,6 +2373,13 @@ bool BuildUnityMotion(const VmdDocument& vmd,
             };
             for (const auto& s : entry.prefixInverse) compose(s, true);
             for (const auto& s : entry.sources) compose(s, false);
+            if (!entry.axialTwistSource.empty() && entry.axialTwistMmdAxis.LengthSq() > 0.5) {
+                Quat qTw = Quat::Identity();
+                if (sampleSource(entry.axialTwistSource, qTw)) {
+                    motion = (motion * TwistAboutAxis(qTw, entry.axialTwistMmdAxis)).Normalized();
+                    any = true;
+                }
+            }
             for (const auto& s : entry.inverse) compose(s, true);
             if (!any) motion = Quat::Identity();
 
@@ -2366,9 +2460,10 @@ bool BuildUnityMotion(const VmdDocument& vmd,
 
                 if (ls.haveWaist) {
                     const Vec3 waistNow = ikPose.wpos[ls.waistIdx];
-                    // Subtract heading-rotated rest offset so pure 180-deg yaw turns never create lateral leg cross.
-                    const Quat waistYaw = TwistAboutAxis(ikPose.wrot[ls.waistIdx], {0.0, 1.0, 0.0});
-                    const Vec3 arc = A.Rotate(((hipNow - waistNow) - waistYaw.Rotate(ls.hipFromWaistRest)) * unitScale);
+                    // Subtract the actual heading yaw already applied to target Pelvis (下半身 when
+                    // hipOnPelvis is active) so 180-deg lower-body turns never offset the legs laterally.
+                    const Quat pelvisYaw = TwistAboutAxis(ikPose.wrot[ls.pelvisYawIdx], {0.0, 1.0, 0.0});
+                    const Vec3 arc = A.Rotate(((hipNow - waistNow) - pelvisYaw.Rotate(ls.hipFromWaistRest)) * unitScale);
                     goal += arc;
                 }
 
@@ -2436,7 +2531,7 @@ bool BuildUnityMotion(const VmdDocument& vmd,
             const auto& ts = twistSlots[k];
             double twistRad = 0.0;
             bool authored = false;
-            if (const VmdBoneTrack* twTrack = findTrack(ts.sourceTwistName)) {
+            if (const VmdBoneTrack* twTrack = findTrack(ts.sourceTwistName); IsTrackAnimated(twTrack)) {
                 Quat qSrc = Quat::Identity();
                 Vec3 unusedPos{};
                 if (SampleBoneTrack(*twTrack, vmdFrame, qSrc, unusedPos)) {

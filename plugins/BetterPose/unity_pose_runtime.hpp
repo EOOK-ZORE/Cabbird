@@ -111,6 +111,13 @@ struct MmdUiSnapshot {
     bool cameraEnabled{};
     uint32_t cameraKeyCount{};
     std::string cameraName;
+    bool musicLoaded{};
+    bool musicPlaying{};
+    bool musicMuted{};
+    double musicPositionSec{};
+    double musicLengthSec{};
+    std::string musicName;
+    std::string musicError;
 };
 
 struct RenderSnapshot {

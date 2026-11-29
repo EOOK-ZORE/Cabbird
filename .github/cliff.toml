@@ -58,6 +58,13 @@ body = """
 {% endif %}
 """
 
+footer = """
+## 国内下载源
+
+- [夸克网盘](https://pan.quark.cn/s/3316cb4a25e0?pwd=G4SC) 提取码: G4SC
+- [百度网盘](https://pan.baidu.com/s/1TsfvjgpcgGa0neNu1DlwUQ?pwd=24kt) 提取码: 24kt
+"""
+
 [git]
 conventional_commits = true
 filter_unconventional = false

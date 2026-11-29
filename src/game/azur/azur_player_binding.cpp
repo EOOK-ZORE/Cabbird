@@ -8,6 +8,7 @@
 #include <Windows.h>
 
 #include <cstring>
+#include <cmath>
 #include <cstdio>
 #include <initializer_list>
 #include <utility>
@@ -169,8 +170,8 @@ using NativeTick = void(__fastcall*)(il2cpp::Il2CppObject*, float, const il2cpp:
 using NativeGround = void(__fastcall*)(il2cpp::Il2CppObject*, bool, const il2cpp::MethodInfo*);
 std::atomic<std::shared_ptr<PlayerMotionState>> g_motion_owner;
 
-// The only game-field changes are bounded by a native call's finally block.
-// No flag survives the callback, so release/stop need no Game-domain restoration.
+// Temporary ground/recovery flags are bounded by a native call's finally block,
+// so release/stop need no Game-domain flag restoration.
 std::int32_t GuardMotionMove(const il2cpp::Api& api, il2cpp::FieldInfo* ground_field,
     NativeGround ground_setter, const il2cpp::MethodInfo* setter_method, NativeMove original,
     il2cpp::Il2CppObject* self, const MotionVector3* velocity, float delta,
@@ -206,6 +207,7 @@ struct PlayerMotionState {
     NativeTick original_tick{};
     NativeGround set_ground{};
     const il2cpp::MethodInfo *ground_method{}, *get_movement{}, *get_manager{};
+    const il2cpp::MethodInfo *get_position{}, *set_position{}, *set_velocity{}, *clear_forces{}, *set_collision_flags{};
     il2cpp::FieldInfo *manager_controller{}, *controller_player{}, *check{}, *ground{};
     std::size_t movement_id{};
     PlayerBinding identity;
@@ -230,7 +232,9 @@ struct PlayerMotionState {
             reason = "controlled movement identity does not match its entity"; return false;
         }
         intent.movement = reinterpret_cast<std::uintptr_t>(movement);
-        if (intent.request.mode != CABBIRD_UNITY_PLAYER_MOTION_V1_OVERRIDE_VELOCITY) {
+        {
+            // Bind ordinary velocity too: if it supersedes no-clip, the position
+            // tick must select that same winner and resume recovery checks.
             auto* manager = api.il2cpp_runtime_invoke(get_manager, nullptr, nullptr, &exception);
             il2cpp::Il2CppObject *controller{}, *component{};
             if (exception || !manager) { reason = "local player position manager is unavailable"; return false; }
@@ -249,9 +253,12 @@ struct PlayerMotionState {
             for (const auto& [id, candidate] : intents) {
                 const auto mode = candidate.request.mode;
                 if (tick ? candidate.component != self : candidate.movement != self || mode == 0) continue;
-                if (!found || (mode == CABBIRD_UNITY_PLAYER_MOTION_V1_HOLD_POSITION &&
-                        selected.request.mode != CABBIRD_UNITY_PLAYER_MOTION_V1_HOLD_POSITION) ||
-                    (mode == selected.request.mode && candidate.order > selected.order)) {
+                const bool priority = mode == CABBIRD_UNITY_PLAYER_MOTION_V1_HOLD_POSITION || (tick && mode == 0);
+                const auto selected_mode = selected.request.mode;
+                const bool selected_priority = selected_mode == CABBIRD_UNITY_PLAYER_MOTION_V1_HOLD_POSITION ||
+                    (tick && selected_mode == 0);
+                if (!found || (priority && !selected_priority) ||
+                    (priority == selected_priority && candidate.order > selected.order)) {
                     selected = candidate; found = true;
                 }
             }
@@ -282,6 +289,60 @@ struct PlayerMotionState {
         }
         return true;
     }
+    bool BindNoClip(std::string& reason) {
+        if (get_position) return true;
+        const auto& api = il2cpp::Functions();
+        auto* movement = il2cpp::FindClass("Assembly-CSharp.dll",
+            "Lens.Gameplay.Modules.BigWorld.CharacterMovement", "CharacterMovement");
+        auto* vector = il2cpp::FindClassAnyImage("UnityEngine", "Vector3");
+        auto* flags = il2cpp::FindClassAnyImage("UnityEngine", "CollisionFlags");
+        std::uint32_t alignment{};
+        if (!movement || !vector || !flags || !api.il2cpp_class_value_size || !api.il2cpp_object_unbox ||
+            api.il2cpp_class_value_size(vector, &alignment) != sizeof(MotionVector3) ||
+            api.il2cpp_class_value_size(flags, &alignment) != sizeof(std::int32_t)) {
+            reason = "native no-clip movement value types are incompatible"; return false;
+        }
+        const auto* position = MotionMethod(api, movement, "get_position", "UnityEngine.Vector3", {});
+        set_position = MotionMethod(api, movement, "SetPosition", "System.Void", {"UnityEngine.Vector3", "System.Boolean"});
+        set_velocity = MotionMethod(api, movement, "set_velocity", "System.Void", {"UnityEngine.Vector3"});
+        clear_forces = MotionMethod(api, movement, "ClearAccumulatedForces", "System.Void", {});
+        set_collision_flags = MotionMethod(api, movement, "set_collisionFlags", "System.Void", {"UnityEngine.CollisionFlags"});
+        if (!position || !set_position || !set_velocity || !clear_forces || !set_collision_flags) {
+            reason = "native no-clip movement metadata shape is incompatible"; return false;
+        }
+        get_position = position;
+        return true;
+    }
+    void NoClipMove(il2cpp::Il2CppObject* self, const CabbirdUnityPlayerMotionRequestV1& request, float delta) {
+        // Native Move also runs restriction delegates, penetration recovery and
+        // platform forces even with detectCollisions=false. Bypass the whole Move
+        // and use its position synchronizer without a ground query instead.
+        if (!std::isfinite(delta) || delta < 0) return;
+        const auto& api = il2cpp::Functions();
+        il2cpp::Il2CppObject* exception{};
+        auto* boxed = api.il2cpp_runtime_invoke(get_position, self, nullptr, &exception);
+        if (exception || !boxed) return;
+        const auto* position = static_cast<const MotionVector3*>(api.il2cpp_object_unbox(boxed));
+        if (!position) return;
+        MotionVector3 target{
+            static_cast<float>(position->x + request.velocity[0] * delta),
+            static_cast<float>(position->y + request.velocity[1] * delta),
+            static_cast<float>(position->z + request.velocity[2] * delta)};
+        if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z)) return;
+        MotionVector3 zero{};
+        void* velocity[]{&zero};
+        api.il2cpp_runtime_invoke(set_velocity, self, velocity, &exception);
+        if (exception) return;
+        api.il2cpp_runtime_invoke(clear_forces, self, nullptr, &exception);
+        if (exception) return;
+        std::int32_t no_collisions{};
+        void* collisions[]{&no_collisions};
+        api.il2cpp_runtime_invoke(set_collision_flags, self, collisions, &exception);
+        if (exception) return;
+        bool update_ground = false;
+        void* arguments[]{&target, &update_ground};
+        api.il2cpp_runtime_invoke(set_position, self, arguments, &exception);
+    }
     static std::int32_t __fastcall Move(il2cpp::Il2CppObject* self, const MotionVector3* velocity,
         float delta, const il2cpp::MethodInfo* method) noexcept {
         const auto state = g_motion_owner.load(std::memory_order_acquire);
@@ -293,6 +354,10 @@ struct PlayerMotionState {
         catch (...) { selected = false; }
         try {
             if (selected && intent.request.mode == CABBIRD_UNITY_PLAYER_MOTION_V1_HOLD_POSITION) return 0;
+            if (selected && intent.request.mode == CABBIRD_UNITY_PLAYER_MOTION_V1_NO_CLIP_VELOCITY) {
+                state->NoClipMove(self, intent.request, delta);
+                return 0;
+            }
             MotionVector3 override_velocity;
             if (selected) {
                 override_velocity = {static_cast<float>(intent.request.velocity[0]),
@@ -314,7 +379,8 @@ struct PlayerMotionState {
         try { selected = lease && state->Select(reinterpret_cast<std::uintptr_t>(self), true, intent); }
         catch (...) { selected = false; }
         try {
-            if (selected) GuardRecoveryTick(il2cpp::Functions(), state->check, state->original_tick, self, delta, method);
+            if (selected && intent.request.mode != CABBIRD_UNITY_PLAYER_MOTION_V1_OVERRIDE_VELOCITY)
+                GuardRecoveryTick(il2cpp::Functions(), state->check, state->original_tick, self, delta, method);
             else state->original_tick(self, delta, method);
         } catch (...) {}
     }
@@ -376,6 +442,7 @@ bool PlayerMotionCoordinator::Acquire(const UnityBuildProfile& profile, std::uin
             static_cast<void>(Stop(std::chrono::seconds(5))); return false;
         }
     }
+    if (request.mode == CABBIRD_UNITY_PLAYER_MOTION_V1_NO_CLIP_VELOCITY && !active->BindNoClip(reason)) return false;
     PlayerMotionState::Intent intent;
     intent.request = request;
     if (!active->Target(intent, reason)) return false;
@@ -394,6 +461,7 @@ bool PlayerMotionCoordinator::Update(CabbirdGenerationHandleV1 handle,
     const CabbirdUnityPlayerMotionRequestV1& request, std::string& reason) {
     const auto active = state_.load(std::memory_order_acquire);
     if (!active || handle.generation != active->generation) return false;
+    if (request.mode == CABBIRD_UNITY_PLAYER_MOTION_V1_NO_CLIP_VELOCITY && !active->BindNoClip(reason)) return false;
     PlayerMotionState::Intent updated;
     updated.request = request;
     if (!active->Target(updated, reason)) return false;

@@ -1607,6 +1607,11 @@ bool SliderScalar(const char* label, const ImGuiDataType data_type, void* value,
     const float scale = CurrentScale();
     const float gap = 10.0f * scale;
     const float knob = std::round(height * 0.66f);
+    if (data_type == ImGuiDataType_Float) {
+        const float min_col = ImGui::CalcTextSize("-180.000").x;
+        const float max_floor = (std::max)(0.0f, frame.GetWidth() - knob * 4.0f - gap);
+        value_width = (std::max)(value_width, (std::min)(min_col, max_floor));
+    }
     const ImRect track(frame.Min, ImVec2((std::max)(frame.Min.x + knob * 2.0f,
         frame.Max.x - value_width - gap), frame.Max.y));
 

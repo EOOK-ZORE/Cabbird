@@ -9715,9 +9715,10 @@ CabbirdStatusV1 Result(std::uint32_t code, std::string_view reason = {}) {
 bool Valid(const CabbirdUnityPlayerMotionRequestV1* request) noexcept {
     if (!request || request->struct_size < sizeof(*request) || !request->entity_id || request->reserved ||
         (request->mode != CABBIRD_UNITY_PLAYER_MOTION_V1_HOLD_POSITION &&
-         request->mode != CABBIRD_UNITY_PLAYER_MOTION_V1_OVERRIDE_VELOCITY) ||
+         request->mode != CABBIRD_UNITY_PLAYER_MOTION_V1_OVERRIDE_VELOCITY &&
+         request->mode != CABBIRD_UNITY_PLAYER_MOTION_V1_NO_CLIP_VELOCITY) ||
         (request->flags & ~CABBIRD_UNITY_PLAYER_MOTION_V1_FREE_GROUND) ||
-        (request->mode == CABBIRD_UNITY_PLAYER_MOTION_V1_HOLD_POSITION && request->flags)) return false;
+        (request->mode != CABBIRD_UNITY_PLAYER_MOTION_V1_OVERRIDE_VELOCITY && request->flags)) return false;
     for (const auto velocity : request->velocity)
         if (!std::isfinite(velocity) || std::abs(velocity) > static_cast<double>(FLT_MAX)) return false;
     return true;

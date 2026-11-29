@@ -42,7 +42,7 @@
           "static": false,
           "rva": "0x23383a0",
           "prologue": "48895C2418564883EC60803D9293190F00488BF20F29742450488BD90F28F275",
-          "description": "Shared typed player motion owner. Hold skips native Move including PerformMovement/ResolveOverlaps; velocity mode changes only this call input."
+          "description": "Shared typed player motion owner. Hold skips native Move including PerformMovement/ResolveOverlaps; override velocity changes only this call input; no-clip velocity replaces Move with native position synchronization using its delta."
         },
         "azur.player.motion.set_ground": {
           "type": "Lens.Gameplay.Modules.BigWorld.CharacterMovement.CharacterMovement",

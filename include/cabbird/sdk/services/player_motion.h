@@ -9,7 +9,8 @@ extern "C" {
 #endif
 typedef enum CabbirdUnityPlayerMotionModeV1 {
     CABBIRD_UNITY_PLAYER_MOTION_V1_HOLD_POSITION = 1,
-    CABBIRD_UNITY_PLAYER_MOTION_V1_OVERRIDE_VELOCITY = 2
+    CABBIRD_UNITY_PLAYER_MOTION_V1_OVERRIDE_VELOCITY = 2,
+    CABBIRD_UNITY_PLAYER_MOTION_V1_NO_CLIP_VELOCITY = 3
 } CabbirdUnityPlayerMotionModeV1;
 typedef enum CabbirdUnityPlayerMotionFlagsV1 {
     CABBIRD_UNITY_PLAYER_MOTION_V1_FREE_GROUND = 1u
@@ -23,14 +24,18 @@ typedef struct CabbirdUnityPlayerMotionRequestV1 {
     double velocity[3];
 } CabbirdUnityPlayerMotionRequestV1;
 /* acquire/update run in Game and require the current controlled entity's data
- * identity. Hold wins over velocity; the latest updated velocity request wins
- * among velocity requests. Hold skips native movement and its overlap recovery.
+ * identity. Hold wins over both velocity modes; the latest updated velocity
+ * request wins otherwise. Hold skips native movement and its overlap recovery.
  * FREE_GROUND restores the previous native constraint after each Move call.
- * Hold also suppresses local-player position recovery for that native tick only.
+ * NO_CLIP_VELOCITY requires zero flags, integrates velocity using native Move's
+ * delta and synchronizes the controller, Rigidbody and Transform without sweeps,
+ * movement restrictions, ground snapping or accumulated external forces.
+ * Hold/no-clip also suppress local-player position recovery for that tick only.
  * release only removes host intent, is valid from any domain and performs no
  * Unity I/O. Handles are owned by the caller's PluginScope and revoked on stop.
  * Scene or controlled-object changes invalidate requests; stale handles return
- * NOT_FOUND. This is not a teleport API and performs no position writes. */
+ * NOT_FOUND. No-clip starts from the current native position on each Move;
+ * absolute repositioning still uses the confirmed player-teleport API. */
 typedef struct CabbirdUnityPlayerMotionServiceV1 {
     uint32_t struct_size;
     uint32_t service_version;

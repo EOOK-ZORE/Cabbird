@@ -1,6 +1,6 @@
 # 内建插件
 
-运行包提供十五个独立插件包，发行版本统一为 `1.0.0`，默认全部停用。先在插件管理器中加载插件；窗口内另有“启用”开关的功能，还需打开该开关。
+内建功能分别打包为独立插件，版本以各插件的 `manifest.json` 为准，默认全部停用。先在插件管理器中加载插件；窗口内另有“启用”开关的功能，还需打开该开关。
 关闭窗口不会停用插件，停止或卸载请使用插件管理器。
 
 | 插件 | 插件 ID | 功能 |
@@ -18,6 +18,8 @@
 | Free Flight | `cabbird.free-flight` | 镜头方向自由移动、升降与悬停 |
 | God Mode | `cabbird.god-mode` | 当前受控英雄的游戏原生无敌效果 |
 | Collectibles | `cabbird.collectibles` | 扫描当前大地图，逐个传送并交互收集 |
+| Auto Puzzle | `cabbird.auto-puzzle` | 原生解谜完成流程与可选的附近修理确认 |
+| Auto Loot | `cabbird.auto-loot` | 按距离与 Action 白名单执行附近原生交互 |
 | 更好的动作（BetterPose） | `cabbird.better-pose` | 可视化 3D 骨骼姿态编辑、双骨 IK、镜像与姿态导入导出 |
 | 相机工具（Camera Tools） | `cabbird.camera-tools` | 额外视距、FOV、自由相机、场景跟随加载与开发者模式传送 |
 | No Skill Cooldown | `nekohiko.no-skill-cd` | 清除当前角色与奇波的技能冷却与充能 |
@@ -41,6 +43,8 @@
 | Story Tools | `config-settings.json` |
 | Free Flight | `config-free-flight-settings.json` |
 | Collectibles | `config-settings.json` |
+| Auto Puzzle | `config-auto-puzzle-settings.json` |
+| Auto Loot | `config-auto-loot-settings.json` |
 | 更好的动作（BetterPose） | `config-better-pose-settings.json` |
 | 相机工具（Camera Tools） | `config-camera-tools-settings.json` |
 
@@ -48,7 +52,7 @@
 旧格式不自动迁移；与当前配置格式不符时使用默认值，修改后按新格式保存。
 例如 Move Speed 的完整路径为
 `Cabbird/config/plugins/cabbird.move-speed/config-movement-settings.json`。
-Player Coordinates、Story Tools、FakeUID、IL2CPP Dump、Move Speed、Free Flight、Collectibles、BetterPose 和 Camera Tools 使用宿主管理的窗口，其位置、尺寸与开合状态另存于
+Player Coordinates、Story Tools、FakeUID、IL2CPP Dump、Move Speed、Free Flight、Collectibles、Auto Puzzle、Auto Loot、BetterPose 和 Camera Tools 使用宿主管理的窗口，其位置、尺寸与开合状态另存于
 `Cabbird/state/ui-window-state.json`。
 当前实体、列表选择、运行计数和排队中的游戏操作不保存，也不会在下次加载时重复执行。
 插件窗口只展示功能控件与业务数据。诊断说明和运行统计不显示在窗口底部；实际失败按事件或状态变化写入日志，正常等待和持续运行不刷日志。
@@ -65,12 +69,21 @@ Player Coordinates、Story Tools、FakeUID、IL2CPP Dump、Move Speed、Free Fli
 
 随运行包分发，仅在开发者模式下显示。
 
-选择导出字段、方法或恢复明文 metadata，点击“立即导出”；“仅导出元数据”可单独请求后者。
-程序集筛选留空时包含所有已加载程序集。宿主在 Game 线程采集类型资料，后台 Worker 格式化并写入文件，
-导出失败或结果不完整的原因写入宿主日志，窗口只保留导出选项与操作。
+选择导出字段、方法、属性、实现的接口或恢复明文 metadata，点击“立即导出”；“仅导出元数据”可单独请求后者。
+方法程序集筛选只限制方法枚举，留空或点击“全部方法程序集”时包含所有已加载程序集。
+被筛选跳过的方法、达到上限的条目和捕获故障会在导出文本中标注，空方法列表不表示代码被移除。
+宿主在 Game 线程分批采集类型资料，后台 Worker 格式化并写入文件，导出失败或结果不完整的原因写入宿主日志。
+
+“导出资源 / Lua 清单”读取当前已初始化资源包的活动清单，每帧最多采集 512 个资源，不加载资源或执行 Lua 模块。
+在“资源 / Lua 清单目录”输入绝对目录，默认 `C:\AzurPromilia-catalog`，点击“导出资源 / Lua 清单”。
+Worker 将资源路径、包名和版本分片写入该目录，`index.json` 索引完整导出的文件；
+Lua 清单列出 `Lua/<架构>/src/` 下的 `.lua.bytes` 模块及其模块名。它不包含资源内容或仅在 `package.loaded` 中存在的模块。
+完成后界面与日志显示完整索引路径及数量，失败时界面显示具体原因。旧版清单位于 `Cabbird/state/plugins/cabbird.unity-dump/catalog/`。
+“打开清单目录”打开当前设置的目录；“复制索引路径”复制该目录下 `index.json` 的完整路径。
 
 默认输出为 `C:\AzurPromilia-dump.cs` 和 `C:\global-metadata.decrypted.dat`。
-保存项：字段与方法开关、metadata 恢复开关、程序集筛选、两个输出路径及窗口尺寸。
+保存项：字段、方法、属性与接口开关、metadata 恢复开关、方法程序集筛选、两个输出路径、清单目录及窗口尺寸。
+已有配置缺少属性、接口开关时，两项保持关闭。
 
 ## Player Coordinates
 
@@ -171,14 +184,15 @@ GPU 频率、温度和功耗沿用 NVIDIA NVML，其他显卡的这些项目显�
 
 ## Free Flight
 
-按镜头方向使用 `W/A/S/D` 水平移动，`Space` 上升，`Ctrl` 下降，无输入且无外力时悬停。
+按镜头方向使用 `W/A/S/D` 水平移动，`Space` 上升，`Ctrl` 下降，穿墙开启时无输入悬停。
 启用自由飞行时，屏蔽空格跳跃和长按空格触发的飞行坐骑自动召唤，空格仍用于上升；从坐骑界面选择指定坐骑上骑不受影响。
 默认关闭，按数字 `1` 左侧的反引号／波浪号键切换启用状态。点击窗口中的“切换快捷键”后按新键可改绑，
-按 `Backspace` 清除快捷键，按 `Esc` 取消改绑。启用状态、飞行速度和快捷键由宿主持久化；
+按 `Backspace` 清除快捷键，按 `Esc` 取消改绑。启用状态、穿墙开关、飞行速度和快捷键由宿主持久化；
 失去游戏焦点或界面捕获键盘时停止方向输入，界面捕获键盘时不触发切换快捷键。
-游戏原有的碰撞、击退和外力仍然生效。
-移动仍由原生控制器处理碰撞、积分和刚体同步。
-通过框架共享移动服务接管速度；收集物定点保持期间暂让出控制，收集结束后继续生效。
+“穿墙”默认开启，旧配置中没有此项时也默认开启。穿墙时可穿过墙体和空气墙，跳过移动碰撞、移动范围限制、重叠脱离与累计外力，
+并抑制本地玩家位置检查触发的地面／导航网格回退；位置账本仍由游戏更新。
+通过框架共享移动服务按原生时间步移动并同步刚体与 Transform；收集物定点保持期间暂让出控制，收集结束后继续生效。
+关闭“穿墙”后继续飞行，恢复原生碰撞、外力与位置检查；关闭飞行后恢复原生移动。关闭前应先离开墙体和地底。
 
 ## God Mode
 
@@ -222,6 +236,33 @@ GPU 频率、温度和功耗沿用 NVIDIA NVML，其他显卡的这些项目显�
 采集目录未准备时，仅用已加载对象的明确原生拾取动作补充分类，并在结果中标明其来源；该补充范围限于已加载区域。
 
 保存项：宝箱与收集物筛选、传送后等待时间、结果页码。扫描清单和任务进度仅存在于当前会话。
+
+## Auto Puzzle
+
+加载后打开“启用自动解谜”，可分别控制解谜触发器、火坛、转盘、兜底、推箱子和拼图。
+“解谜距离”可设为 1–200 米，默认 200 米，通过游戏原生接口扩展附近玩法物件的加载和创建范围，关闭时恢复原值。
+任务、出现条件和场景数据仍由游戏控制，未满足条件的谜题不会强制启动。
+处理范围是当前已加载且正在运行的游戏流程及其已实例化子图，暂停的流程不推进。火坛同步点亮状态后调用原生就绪检查，
+转盘使用游戏配置中的完成角度，推箱子在原生开始状态调用成功流程，拼图页面可见至少 0.5 秒后调用原生完成方法。
+
+“打开附近修理确认”默认关闭，开启后处理距离内的材料修理和状态切换交互。
+材料选择、确认及请求发送继续由游戏原生界面处理，仍需用户确认。
+距离可设为 1–20 米，默认 3 米，同时遵守游戏自身的交互判定。
+
+保存项：功能启用、解谜距离、六类解谜开关、修理确认开关与修理距离，热重载和重启后恢复。
+方法或字段形状不匹配时停用对应处理并记录具体原因，不使用备用地址或猜测布局。
+日志会在运行图与命中数量变化时记录节点统计，并记录原生完成调用或状态变化；启动成功本身不代表已经完成谜题。
+
+## Auto Loot
+
+加载后打开“启用自动拾取”，按距离和分类处理附近可交互目标。
+白名单为 `ChestEnemyAction`、`SimpleCollectionAction`、`PickupAstraxiomAction`、`ChestTipsAction` 和
+`DefaultWorldInteractAction`，分类可分别关闭。距离可设为 1–200 米，默认 200 米，范围限于游戏已加载的交互对象。
+
+交互管理器正常更新后，插件按配置距离筛选目标，经原生物品条件、战斗状态及玩家状态检查后触发原生交互事件，
+每轮最多发起一个目标，保留动画和带生命周期版本检查的交互回调。游戏界面阻止战斗操作时暂停拾取，避免打断材料确认等操作。
+
+保存项：功能启用、距离与五类交互开关。
 
 ## 更好的动作（BetterPose）
 

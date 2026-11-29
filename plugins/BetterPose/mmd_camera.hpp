@@ -95,10 +95,42 @@ inline MmdCameraPoseUnity EvaluateMmdCameraUnity(const std::vector<VmdCameraKey>
         camChar += (appliedRootCharDelta - authoredRootCharDelta);
     }
 
-    const Vec3 rightChar   = mmdToChar(mmdRight).Normalized({-1.0, 0.0, 0.0});
-    const Vec3 upChar      = mmdToChar(mmdUp).Normalized({0.0, 1.0, 0.0});
-    const Vec3 forwardChar = mmdToChar(mmdForward).Normalized({0.0, 0.0, -1.0});
-    const Quat rotChar = Quat::FromBasis(rightChar, upChar, forwardChar);
+    Quat rotChar = Quat::Identity();
+    if (settings.followCharacter) {
+        // Match Anomaly's DriveCameraTrack: MMD's keyed look-at point carries the author's
+        // vertical composition (close-up vs full-body vs low-angle), while horizontally it can
+        // sit several meters off the model (stage/formation offsets or frame-0 root shifts).
+        // Aim horizontally at the character's actual applied root and vertically at the author's
+        // target height so the character never drifts outside the frame.
+        const Vec3 aimChar{
+            appliedRootCharDelta.x,
+            filePos.y * unit + static_cast<double>(settings.offsetY) - authoredRootCharDelta.y + appliedRootCharDelta.y,
+            appliedRootCharDelta.z
+        };
+        const Vec3 toAim = aimChar - camChar;
+        const double planarSq = toAim.x * toAim.x + toAim.z * toAim.z;
+        const double aimLen = toAim.Length();
+        if (aimLen > 1e-3 && planarSq > 1e-6) {
+            const Vec3 forwardChar = toAim / aimLen;
+            Vec3 upRef{0.0, 1.0, 0.0};
+            if (std::fabs(forwardChar.y) > 0.999) {
+                upRef = mmdToChar(mmdUp).Normalized({0.0, 0.0, -1.0});
+            }
+            const Vec3 rightChar = upRef.Cross(forwardChar).Normalized({-1.0, 0.0, 0.0});
+            const Vec3 upChar = forwardChar.Cross(rightChar).Normalized({0.0, 1.0, 0.0});
+            rotChar = Quat::FromBasis(rightChar, upChar, forwardChar);
+        } else {
+            const Vec3 rightChar   = mmdToChar(mmdRight).Normalized({-1.0, 0.0, 0.0});
+            const Vec3 upChar      = mmdToChar(mmdUp).Normalized({0.0, 1.0, 0.0});
+            const Vec3 forwardChar = mmdToChar(mmdForward).Normalized({0.0, 0.0, -1.0});
+            rotChar = Quat::FromBasis(rightChar, upChar, forwardChar);
+        }
+    } else {
+        const Vec3 rightChar   = mmdToChar(mmdRight).Normalized({-1.0, 0.0, 0.0});
+        const Vec3 upChar      = mmdToChar(mmdUp).Normalized({0.0, 1.0, 0.0});
+        const Vec3 forwardChar = mmdToChar(mmdForward).Normalized({0.0, 0.0, -1.0});
+        rotChar = Quat::FromBasis(rightChar, upChar, forwardChar);
+    }
 
     const double totalYaw = anchor.charYawRad + static_cast<double>(settings.yawOffsetDeg) * kDegToRad;
     const Quat anchorRot = Quat::FromAxisAngle({0.0, 1.0, 0.0}, totalYaw);

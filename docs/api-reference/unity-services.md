@@ -323,10 +323,14 @@ Worker 负责。返回失败或超时会隔离该 generation 并保留 DLL/conte
 | `update(user, handle, request)` | 仅活动 Game 域；更新同一受控对象的请求；失效 handle 返回 `NOT_FOUND` |
 | `release(user, handle)` | 任意线程域；只移除宿主意图，不访问 Unity；不能释放其他插件的 handle |
 
-`HOLD_POSITION` 优先于 `OVERRIDE_VELOCITY`。Hold 跳过当前受控组件的 Move（包含重叠脱离），
+`HOLD_POSITION` 优先于 `OVERRIDE_VELOCITY` 和 `NO_CLIP_VELOCITY`。Hold 跳过当前受控组件的 Move（包含重叠脱离），
 并在本地玩家原生位置 tick 内临时抑制安全位置回退；tick 的其他工作仍执行，原检查值在 finally 中恢复。
-速度模式中最后一次 acquire/update 生效，`FREE_GROUND` 仅在原 Move 调用期间解除贴地限制并恢复原值。
-其他组件和没有请求时执行原运动逻辑。此服务不写位置；传送仍使用 player-teleport 的严格确认。
+两种速度模式中最后一次 acquire/update 生效。`OVERRIDE_VELOCITY` 保留碰撞与外力，
+其 `FREE_GROUND` 标志仅在原 Move 调用期间解除贴地限制并恢复原值。
+`NO_CLIP_VELOCITY` 要求零 flags，使用原生 Move 的时间步从当前位置积分请求速度，
+通过原生 SetPosition 同步控制器、刚体与 Transform，不执行碰撞扫掠、移动限制、贴地和穿透修正，
+清除累计外力及碰撞结果，并复用 Hold 的位置回退抑制；无输入时悬停。
+其他组件和没有请求时执行原运动逻辑。绝对位置传送仍使用 player-teleport 的严格确认。
 
 场景和受控对象身份变化使旧请求失效。插件必须在动作完成、失败、取消、关闭时 release；Scope 停止会自动撤销遗漏的请求。
-宿主不调用插件回调；原生 Hook 由适配器 generation 持有、排空后移除，字段修改不会跨原生回调存活。
+宿主不调用插件回调；原生 Hook 由适配器 generation 持有、排空后移除，临时检查标志在原生回调返回前恢复。

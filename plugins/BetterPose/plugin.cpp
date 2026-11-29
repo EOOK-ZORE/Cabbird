@@ -8,6 +8,7 @@
 #include "joint_limits.hpp"
 #include "mmd_camera.hpp"
 #include "mmd_morph_map.hpp"
+#include "mmd_music.hpp"
 #include "mmd_retarget.hpp"
 #include "orbit_camera.hpp"
 #include "pose_document.hpp"
@@ -89,9 +90,12 @@ struct Settings {
     std::string poseFilePath{"pose.json"};
     std::string skeletonFilePath{"skeleton.json"};
 
-    // Persisted MMD import, playback, and camera settings.
+    // Persisted MMD import, playback, camera, and music settings.
     std::string mmdMotionPath{};
     std::string mmdCameraPath{};
+    std::string mmdMusicPath{};
+    int mmdMusicVolume{100};
+    float mmdMusicOffset{0.f};
     int mmdReferenceMode{0};
     int mmdIkMode{0};
     int mmdLoop{1};
@@ -118,7 +122,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings,
     showSkeleton, bodyOnly, showFaceBones, showGizmo, showTooltip,
     enableLimbIk, lockLegPlane, enableJointLimits, jointRadius,
     pauseAnim, animSpeed, orbitFov, poseFilePath, skeletonFilePath,
-    mmdMotionPath, mmdCameraPath, mmdReferenceMode, mmdIkMode, mmdLoop,
+    mmdMotionPath, mmdCameraPath, mmdMusicPath, mmdMusicVolume, mmdMusicOffset,
+    mmdReferenceMode, mmdIkMode, mmdLoop,
     mmdSpeed, mmdHipOnPelvis, mmdFeetAnchor, mmdTargetLegIk, mmdApplyRoot,
     mmdLockPlanar, mmdPlayExpressions, mmdAmpMaster, mmdCamFollow,
     mmdCamAutoCut, mmdCamMirror, mmdCamDistScale, mmdCamFovOffset,
@@ -142,6 +147,9 @@ Json SettingsSchema() {
         {"skeletonFilePath", {{"type", "string"}, {"minLength", 1}, {"maxLength", 260}}},
         {"mmdMotionPath", {{"type", "string"}, {"maxLength", 520}}},
         {"mmdCameraPath", {{"type", "string"}, {"maxLength", 520}}},
+        {"mmdMusicPath", {{"type", "string"}, {"maxLength", 520}}},
+        {"mmdMusicVolume", {{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}},
+        {"mmdMusicOffset", NumberSchema(-5.0, 5.0)},
         {"mmdReferenceMode", {{"type", "integer"}, {"minimum", 0}, {"maximum", 2}}},
         {"mmdIkMode", {{"type", "integer"}, {"minimum", 0}, {"maximum", 2}}},
         {"mmdLoop", ToggleSchema()},
@@ -179,6 +187,9 @@ bool ValidSettings(const Settings& s) {
            !s.poseFilePath.empty() && s.poseFilePath.size() <= 260 &&
            !s.skeletonFilePath.empty() && s.skeletonFilePath.size() <= 260 &&
            s.mmdMotionPath.size() <= 520 && s.mmdCameraPath.size() <= 520 &&
+           s.mmdMusicPath.size() <= 520 &&
+           s.mmdMusicVolume >= 0 && s.mmdMusicVolume <= 100 &&
+           Range(s.mmdMusicOffset, -5.0, 5.0) &&
            s.mmdReferenceMode >= 0 && s.mmdReferenceMode <= 2 &&
            s.mmdIkMode >= 0 && s.mmdIkMode <= 2 &&
            Toggle(s.mmdLoop) && Range(s.mmdSpeed, 0.05, 3.0) &&
@@ -245,7 +256,7 @@ struct PendingCommands {
     bool hasSpeedEdit{};
     float wantSpeed{1.f};
 
-    // MMD motion & camera playback commands.
+    // MMD motion, camera, and music playback commands.
     bool mmdTogglePlay{};
     bool mmdSetPlaying{};
     bool mmdWantPlaying{};
@@ -258,6 +269,9 @@ struct PendingCommands {
     bool mmdCamWantEnable{};
     bool mmdCamClear{};
     bool mmdCamReanchor{};
+    bool mmdMusicClear{};
+    bool mmdMusicHasMute{};
+    bool mmdMusicWantMute{};
 };
 
 // Active Game-thread skeleton bone entry (owns GC handle).
@@ -344,7 +358,9 @@ enum class WorkerJobKind : int {
     BrowseMmdMotion,
     LoadMmdMotion,
     BrowseMmdCamera,
-    LoadMmdCamera
+    LoadMmdCamera,
+    BrowseMmdMusic,
+    LoadMmdMusic
 };
 
 struct WorkerIoJob {
@@ -355,11 +371,21 @@ struct WorkerIoJob {
     mmd::RetargetOptions mmdOptions{};
 };
 
+struct PendingMmdMusicResult {
+    std::filesystem::path filePath;
+    std::string utf8Path;
+    std::string displayName;
+    mmd::Mp3FrameTable frameTable;
+    bool autoPaired{};
+    std::string pairedMotionPath;
+};
+
 struct PendingMmdMotionResult {
     std::shared_ptr<mmd::LoadedMotion> motion;
     std::vector<mmd::MorphBinding> morphBindings;
     uint64_t builtForTargetId{};
     size_t builtForBoneCount{};
+    std::optional<PendingMmdMusicResult> siblingMusic;
 };
 
 struct PendingMmdCameraResult {
@@ -389,6 +415,29 @@ struct MmdPlaybackState {
     mmd::MmdCameraAnchor camAnchor{};
     Vec3 lastAuthoredRootChar{};
     Vec3 lastAppliedRootChar{};
+
+    // Synchronized music player (owned and touched ONLY on the Game thread).
+    mmd::MusicPlayer musicPlayer;
+    int musicVolume{100};
+    float musicOffsetSec{0.f};
+    bool musicMuted{};
+    bool musicSpeedSynced{true};
+    bool musicOpened{};
+    bool musicPlaying{};
+    double musicPositionSec{};
+    double musicLengthSec{};
+    std::string musicError;
+    std::string musicPairedForMotion;
+    bool musicWasAutoPaired{};
+    uint32_t musicSeekSerial{};
+    uint32_t musicSeekSeen{};
+    uint32_t musicSeekPendingSerial{};
+    bool musicSeekPending{};
+    bool musicSeekImmediate{};
+    double musicSinceSeekSec{mmd::kMusicSeekSettleSec};
+    double musicSinceResyncSec{mmd::kMusicResyncIntervalSec};
+    std::chrono::steady_clock::time_point lastMusicTick{};
+    bool hasLastMusicTick{};
 };
 
 struct Context {
@@ -445,8 +494,10 @@ struct Context {
     std::vector<mmd::MorphTargetSlot> morphTargetSlotsForMmd;
     std::optional<PendingMmdMotionResult> pendingMmdMotion;
     std::optional<PendingMmdCameraResult> pendingMmdCamera;
+    std::optional<PendingMmdMusicResult> pendingMmdMusic;
     std::optional<std::string> pickedMotionPath;
     std::optional<std::string> pickedCameraPath;
+    std::optional<std::string> pickedMusicPath;
     std::atomic_bool mmdLoading{};
     std::atomic_bool fileDialogOpen{};
 
@@ -517,6 +568,7 @@ struct Context {
     char skeletonPathBuf[260]{};
     char mmdMotionPathBuf[520]{};
     char mmdCameraPathBuf[520]{};
+    char mmdMusicPathBuf[520]{};
     bool pathBufsInitialized{};
     bool showResetConfirm{};
     DragState drag;
@@ -1539,6 +1591,161 @@ void SyncMmdSettingsToGame(Context& c) {
     c.mmd.camSettings.fovOffsetDeg = std::clamp(copy.mmdCamFovOffset, -60.f, 60.f);
     c.mmd.camSettings.yawOffsetDeg = std::clamp(copy.mmdCamYawOffset, -180.f, 180.f);
     c.mmd.camSettings.offsetY = std::clamp(copy.mmdCamOffsetY, -3.f, 3.f);
+    c.mmd.musicVolume = std::clamp(copy.mmdMusicVolume, 0, 100);
+    const float newOffset = std::clamp(copy.mmdMusicOffset, -5.f, 5.f);
+    if (std::fabs(newOffset - c.mmd.musicOffsetSec) > 1e-4f) {
+        c.mmd.musicOffsetSec = newOffset;
+        if (c.mmd.musicOpened) {
+            ++c.mmd.musicSeekSerial;
+            c.mmd.musicSeekPending = true;
+        }
+    }
+}
+
+void CloseMmdMusicState(Context& c) noexcept {
+    c.mmd.musicPlayer.Close();
+    c.mmd.musicOpened = false;
+    c.mmd.musicPlaying = false;
+    c.mmd.musicPositionSec = 0.0;
+    c.mmd.musicLengthSec = 0.0;
+    c.mmd.musicError.clear();
+    c.mmd.musicWasAutoPaired = false;
+    c.mmd.musicSeekPending = false;
+    c.mmd.musicSeekImmediate = false;
+    c.mmd.musicSpeedSynced = true;
+}
+
+bool OpenMmdMusicOnGameThread(Context& c, const PendingMmdMusicResult& req, bool reportNotice) {
+    std::string err;
+    const bool opened = c.mmd.musicPlayer.Open(req.filePath, req.utf8Path, req.displayName, req.frameTable, err);
+    c.mmd.musicOpened = opened;
+    c.mmd.musicPlaying = false;
+    c.mmd.musicPositionSec = 0.0;
+    c.mmd.musicLengthSec = opened ? c.mmd.musicPlayer.Length() : 0.0;
+    c.mmd.musicSpeedSynced = true;
+    c.mmd.musicError = opened ? std::string{} : err;
+    c.mmd.musicWasAutoPaired = opened && req.autoPaired;
+    c.mmd.musicPairedForMotion = req.pairedMotionPath;
+    ++c.mmd.musicSeekSerial;
+    c.mmd.musicSeekPending = opened && c.mmd.playing;
+    c.mmd.musicSeekImmediate = opened && c.mmd.playing;
+    c.mmd.musicSinceResyncSec = mmd::kMusicResyncIntervalSec;
+    if (opened) {
+        std::string ignored;
+        if (c.mmd.musicVolume != c.mmd.musicPlayer.Volume()) {
+            static_cast<void>(c.mmd.musicPlayer.SetVolume(c.mmd.musicVolume, ignored));
+        }
+        if (c.mmd.musicMuted != c.mmd.musicPlayer.IsMuted()) {
+            static_cast<void>(c.mmd.musicPlayer.SetMuted(c.mmd.musicMuted, ignored));
+        }
+        if (reportNotice) {
+            const std::string_view args[]{req.displayName};
+            SetNotice(c, c.text.Format("notice.mmd-music-loaded", "Loaded music: {0}", args));
+        }
+    } else if (reportNotice) {
+        const std::string_view args[]{err};
+        SetNotice(c, c.text.Format("notice.mmd-music-failed", "Failed to load music: {0}", args));
+    }
+    return opened;
+}
+
+void StepMmdMusic(Context& c) {
+    const auto now = std::chrono::steady_clock::now();
+    double dt = 0.0;
+    if (c.mmd.hasLastMusicTick) {
+        dt = std::clamp(std::chrono::duration<double>(now - c.mmd.lastMusicTick).count(), 0.0, 0.25);
+    }
+    c.mmd.lastMusicTick = now;
+    c.mmd.hasLastMusicTick = true;
+
+    c.mmd.musicOpened = c.mmd.musicPlayer.IsOpened();
+    if (!c.mmd.musicOpened) {
+        c.mmd.musicPlaying = false;
+        c.mmd.musicPositionSec = 0.0;
+        c.mmd.musicLengthSec = 0.0;
+        return;
+    }
+
+    std::string ignored;
+    if (c.mmd.musicVolume != c.mmd.musicPlayer.Volume()) {
+        static_cast<void>(c.mmd.musicPlayer.SetVolume(c.mmd.musicVolume, ignored));
+    }
+    if (c.mmd.musicMuted != c.mmd.musicPlayer.IsMuted()) {
+        static_cast<void>(c.mmd.musicPlayer.SetMuted(c.mmd.musicMuted, ignored));
+    }
+    const double speed = static_cast<double>(std::clamp(c.mmd.speed, 0.05f, 3.f));
+    c.mmd.musicSpeedSynced = c.mmd.musicPlayer.SetSpeed(speed, ignored);
+
+    const bool hasTimeline = (c.mmd.motion != nullptr) || !c.mmd.cameraKeys.empty();
+    if (!hasTimeline || !c.mmd.playing) {
+        if (c.mmd.musicPlaying) {
+            static_cast<void>(c.mmd.musicPlayer.Pause(ignored));
+            c.mmd.musicPlaying = false;
+            c.mmd.musicPositionSec = c.mmd.musicPlayer.Position();
+        }
+        c.mmd.musicSinceResyncSec = mmd::kMusicResyncIntervalSec;
+        return;
+    }
+
+    if (c.mmd.musicSeekSerial != c.mmd.musicSeekPendingSerial) {
+        c.mmd.musicSeekPendingSerial = c.mmd.musicSeekSerial;
+        c.mmd.musicSeekPending = true;
+        c.mmd.musicSinceSeekSec = c.mmd.musicSeekImmediate ? mmd::kMusicSeekSettleSec : 0.0;
+        c.mmd.musicSeekImmediate = false;
+    } else if (c.mmd.musicSeekPending) {
+        c.mmd.musicSinceSeekSec += dt;
+        if (c.mmd.musicSeekImmediate) {
+            c.mmd.musicSinceSeekSec = mmd::kMusicSeekSettleSec;
+            c.mmd.musicSeekImmediate = false;
+        }
+    }
+    c.mmd.musicSinceResyncSec += dt;
+
+    c.mmd.musicPlaying = c.mmd.musicPlayer.IsPlaying();
+    c.mmd.musicPositionSec = c.mmd.musicPlayer.Position();
+    c.mmd.musicLengthSec = c.mmd.musicPlayer.Length();
+
+    const double wantSec = c.mmd.motion
+        ? (c.mmd.motion->fps > 1e-3 ? (c.mmd.currentFrame / c.mmd.motion->fps) : 0.0)
+        : (c.mmd.camOnlyFrame / 30.0);
+    const double targetSec = wantSec + mmd::kMusicLeadSec + static_cast<double>(c.mmd.musicOffsetSec);
+
+    if (targetSec < 0.0) {
+        if (c.mmd.musicPlaying) {
+            static_cast<void>(c.mmd.musicPlayer.Pause(ignored));
+            c.mmd.musicPlaying = false;
+        }
+        c.mmd.musicSeekSeen = c.mmd.musicSeekPendingSerial;
+        c.mmd.musicSeekPending = false;
+        return;
+    }
+
+    const bool pastTrackEnd = (c.mmd.musicLengthSec > 0.1 && targetSec >= c.mmd.musicLengthSec - 0.05);
+    if (pastTrackEnd) {
+        if (c.mmd.musicPlaying) {
+            static_cast<void>(c.mmd.musicPlayer.Pause(ignored));
+            c.mmd.musicPlaying = false;
+        }
+        c.mmd.musicSeekSeen = c.mmd.musicSeekPendingSerial;
+        c.mmd.musicSeekPending = false;
+        return;
+    }
+
+    const bool seekReady = c.mmd.musicSeekPending && c.mmd.musicSinceSeekSec >= mmd::kMusicSeekSettleSec;
+    const bool needStart = !c.mmd.musicPlaying && c.mmd.musicSinceResyncSec >= mmd::kMusicResyncIntervalSec;
+    if (seekReady || needStart) {
+        std::string playErr;
+        if (c.mmd.musicPlayer.PlayFrom(targetSec, playErr)) {
+            c.mmd.musicError.clear();
+            c.mmd.musicPlaying = true;
+            c.mmd.musicPositionSec = targetSec;
+        } else if (!playErr.empty()) {
+            c.mmd.musicError = playErr;
+        }
+        c.mmd.musicSeekSeen = c.mmd.musicSeekPendingSerial;
+        c.mmd.musicSeekPending = false;
+        c.mmd.musicSinceResyncSec = 0.0;
+    }
 }
 
 void CaptureMmdCameraAnchor(Context& c, const Runtime& rt) {
@@ -1587,6 +1794,8 @@ void AdvanceMmdPlayback(Context& c) noexcept {
     if (!c.mmd.playing) return;
 
     const double speed = static_cast<double>(std::clamp(c.mmd.speed, 0.05f, 3.f));
+    const bool canSoftSync = c.mmd.musicOpened && c.mmd.musicPlaying && !c.mmd.musicSeekPending &&
+                             std::fabs(speed - 1.0) <= 1e-4 && c.mmd.musicSpeedSynced;
     if (c.mmd.motion) {
         const double maxF = (c.mmd.motion->frameCount > 1)
                                 ? static_cast<double>(c.mmd.motion->frameCount - 1)
@@ -1596,10 +1805,18 @@ void AdvanceMmdPlayback(Context& c) noexcept {
             if (c.mmd.currentFrame >= maxF) {
                 if (c.mmd.loop) {
                     c.mmd.currentFrame = std::fmod(c.mmd.currentFrame, maxF);
+                    ++c.mmd.musicSeekSerial;
+                    c.mmd.musicSeekPending = true;
+                    c.mmd.musicSeekImmediate = true;
                 } else {
                     c.mmd.currentFrame = maxF;
                     c.mmd.playing = false;
                 }
+            } else if (canSoftSync && c.mmd.motion->fps > 1e-3) {
+                const double curSec = c.mmd.currentFrame / c.mmd.motion->fps;
+                const double syncedSec = mmd::SoftSyncMotionTimeToAudio(
+                    curSec, c.mmd.musicPositionSec, static_cast<double>(c.mmd.musicOffsetSec), dt);
+                c.mmd.currentFrame = std::clamp(syncedSec * c.mmd.motion->fps, 0.0, maxF);
             }
         } else {
             c.mmd.currentFrame = 0.0;
@@ -1609,11 +1826,20 @@ void AdvanceMmdPlayback(Context& c) noexcept {
         if (maxF > 0.0) {
             c.mmd.camOnlyFrame += dt * 30.0 * speed;
             if (c.mmd.camOnlyFrame >= maxF) {
-                if (c.mmd.loop) c.mmd.camOnlyFrame = std::fmod(c.mmd.camOnlyFrame, maxF);
-                else {
+                if (c.mmd.loop) {
+                    c.mmd.camOnlyFrame = std::fmod(c.mmd.camOnlyFrame, maxF);
+                    ++c.mmd.musicSeekSerial;
+                    c.mmd.musicSeekPending = true;
+                    c.mmd.musicSeekImmediate = true;
+                } else {
                     c.mmd.camOnlyFrame = maxF;
                     c.mmd.playing = false;
                 }
+            } else if (canSoftSync) {
+                const double curSec = c.mmd.camOnlyFrame / 30.0;
+                const double syncedSec = mmd::SoftSyncMotionTimeToAudio(
+                    curSec, c.mmd.musicPositionSec, static_cast<double>(c.mmd.musicOffsetSec), dt);
+                c.mmd.camOnlyFrame = std::clamp(syncedSec * 30.0, 0.0, maxF);
             }
         }
     }
@@ -1666,6 +1892,13 @@ void FillMmdUiSnapshot(const Context& c, MmdUiSnapshot& out) {
     out.cameraEnabled = c.mmd.camSettings.enabled && out.cameraLoaded;
     out.cameraKeyCount = static_cast<uint32_t>(c.mmd.cameraKeys.size());
     out.cameraName = c.mmd.cameraDisplayName;
+    out.musicLoaded = c.mmd.musicOpened;
+    out.musicPlaying = c.mmd.musicPlaying;
+    out.musicMuted = c.mmd.musicMuted;
+    out.musicPositionSec = c.mmd.musicPositionSec;
+    out.musicLengthSec = c.mmd.musicLengthSec;
+    out.musicName = c.mmd.musicOpened ? c.mmd.musicPlayer.Name() : std::string{};
+    out.musicError = c.mmd.musicError;
 }
 
 void PublishStatusSnapshot(Context& c, std::string detail) {
@@ -1732,7 +1965,7 @@ void ApplyPoseAndPublishNative(Context& c) {
                     const Vec3 rawChar = mmd::SampleVec3Track(mot.rootTranslationsChar, frame);
                     c.mmd.lastAuthoredRootChar = rawChar;
                     const Vec3 appliedLocal = mmd::FilterRootTravel(rawChar, c.mmd.travel, mot.charToRootParentRot);
-                    c.mmd.lastAppliedRootChar = mot.charToRootParentRot.Conjugate().Rotate(appliedLocal);
+                    c.mmd.lastAppliedRootChar = mot.charToRootParentRot.Conjugate().Rotate(appliedLocal + c.rootOffset);
                     const Vec3 basePos = (rIdx == c.rootBoneIndex) ? c.capturedRootLocalPos : rb.capturedLocalPos;
                     UnityVec3 up = ToUnity(basePos + appliedLocal + c.rootOffset);
                     seh::CallTransformVec3(setLocalPos, rb.framePtr, &up, c.unity.nativeSetLocalPos.method);
@@ -1953,7 +2186,7 @@ void ApplyPoseAndPublishReflection(Context& c, const Runtime& rt, Object* cam) {
                     const Vec3 rawChar = mmd::SampleVec3Track(mot.rootTranslationsChar, frame);
                     c.mmd.lastAuthoredRootChar = rawChar;
                     const Vec3 appliedLocal = mmd::FilterRootTravel(rawChar, c.mmd.travel, mot.charToRootParentRot);
-                    c.mmd.lastAppliedRootChar = mot.charToRootParentRot.Conjugate().Rotate(appliedLocal);
+                    c.mmd.lastAppliedRootChar = mot.charToRootParentRot.Conjugate().Rotate(appliedLocal + c.rootOffset);
                     const Vec3 basePos = (rIdx == c.rootBoneIndex) ? c.capturedRootLocalPos : rb.capturedLocalPos;
                     UnityVec3 up = ToUnity(basePos + appliedLocal + c.rootOffset);
                     void* args[]{&up};
@@ -2220,6 +2453,8 @@ void CABBIRD_CALL DetourAfterLateUpdate(const CabbirdMethodInfoV1* methodInfo) {
             } else if (!c->mmd.cameraKeys.empty()) {
                 c->mmd.camOnlyFrame = std::clamp(fast.mmdSeekFrame, 0.0, static_cast<double>(c->mmd.cameraKeys.back().frame));
             }
+            ++c->mmd.musicSeekSerial;
+            c->mmd.musicSeekPending = true;
         }
 
         ApplyPoseAndPublishNative(*c);
@@ -2377,6 +2612,37 @@ void ApplyAnimationSpeedControl(Context& c, const Runtime& rt) {
     }
 }
 
+void RefreshMmdCameraAnchorLive(Context& c, const Runtime& rt, bool refreshYaw) {
+    const auto& api = rt.Functions();
+    Object* anchorTf = nullptr;
+    Object* go = c.activeGoHandle ? api.il2cpp_gchandle_get_target(c.activeGoHandle) : nullptr;
+    if (go && c.unity.IsUnityObjectAlive(rt, go) && c.unity.goGetTransform) {
+        if (!rt.Invoke(c.unity.goGetTransform, go, nullptr, &anchorTf) || !anchorTf ||
+            !c.unity.IsUnityObjectAlive(rt, anchorTf)) {
+            anchorTf = nullptr;
+        }
+    }
+    if (!anchorTf) return;
+
+    UnityVec3 goPos{};
+    if (UnityBindings::InvokeValue(rt, c.unity.tfGetPosition, anchorTf, nullptr, goPos)) {
+        const Vec3 p = FromUnity(goPos);
+        if (p.IsFinite()) {
+            c.mmd.camAnchor.feetWorldPos = p;
+        }
+    }
+    if (refreshYaw) {
+        UnityQuat goRot{};
+        if (UnityBindings::InvokeValue(rt, c.unity.tfGetRotation, anchorTf, nullptr, goRot)) {
+            const Vec3 fwd = FromUnity(goRot).Rotate({0.0, 0.0, 1.0});
+            const double yaw = std::atan2(fwd.x, fwd.z);
+            if (std::isfinite(yaw)) c.mmd.camAnchor.charYawRad = yaw;
+        }
+    }
+    c.mmd.camAnchor.unitMeters = c.mmd.motion ? c.mmd.motion->unitMetersPerMmdUnit : 0.08;
+    c.mmd.camAnchor.valid = c.mmd.camAnchor.feetWorldPos.IsFinite() && std::isfinite(c.mmd.camAnchor.charYawRad);
+}
+
 CabbirdStatusV1 CABBIRD_CALL GameUpdateCallback(void* raw, const CabbirdIl2CppApiV1* api) noexcept {
     try {
         if (!api || api->struct_size < sizeof(*api) || api->api_version != 1) {
@@ -2417,10 +2683,11 @@ CabbirdStatusV1 CABBIRD_CALL GameUpdateCallback(void* raw, const CabbirdIl2CppAp
         }
         SyncMmdSettingsToGame(c);
 
-        // Install completed Worker-thread MMD motion / camera loads on the Game thread.
+        // Install completed Worker-thread MMD motion / camera / music loads on the Game thread.
         {
             std::optional<PendingMmdMotionResult> incomingMotion;
             std::optional<PendingMmdCameraResult> incomingCamera;
+            std::optional<PendingMmdMusicResult> incomingMusic;
             {
                 std::scoped_lock lock(c.mmdMutex);
                 if (c.pendingMmdMotion.has_value()) {
@@ -2430,6 +2697,10 @@ CabbirdStatusV1 CABBIRD_CALL GameUpdateCallback(void* raw, const CabbirdIl2CppAp
                 if (c.pendingMmdCamera.has_value()) {
                     incomingCamera = std::move(c.pendingMmdCamera);
                     c.pendingMmdCamera.reset();
+                }
+                if (c.pendingMmdMusic.has_value()) {
+                    incomingMusic = std::move(c.pendingMmdMusic);
+                    c.pendingMmdMusic.reset();
                 }
             }
             if (incomingMotion && incomingMotion->motion &&
@@ -2450,6 +2721,20 @@ CabbirdStatusV1 CABBIRD_CALL GameUpdateCallback(void* raw, const CabbirdIl2CppAp
                     c.mmd.cameraKeys = c.mmd.motion->embeddedCameraKeys;
                     c.mmd.cameraDisplayName = c.mmd.motion->displayName;
                 }
+                const std::string newMotionPath = c.mmd.motion->sourcePath;
+                if (newMotionPath != c.mmd.musicPairedForMotion) {
+                    if (incomingMotion->siblingMusic.has_value()) {
+                        if (OpenMmdMusicOnGameThread(c, *incomingMotion->siblingMusic, false)) {
+                            std::scoped_lock lock(c.mmdMutex);
+                            c.pickedMusicPath = incomingMotion->siblingMusic->utf8Path;
+                        }
+                    } else {
+                        if (c.mmd.musicWasAutoPaired) {
+                            CloseMmdMusicState(c);
+                        }
+                        c.mmd.musicPairedForMotion = newMotionPath;
+                    }
+                }
             }
             if (incomingCamera && !incomingCamera->keys.empty()) {
                 c.mmd.cameraKeys = std::move(incomingCamera->keys);
@@ -2461,6 +2746,10 @@ CabbirdStatusV1 CABBIRD_CALL GameUpdateCallback(void* raw, const CabbirdIl2CppAp
                     c.mmd.camSettings.enabled = true;
                     EnsureCameraTakeover(c, rt, cam);
                 }
+            }
+            if (incomingMusic) {
+                incomingMusic->pairedMotionPath = c.mmd.motion ? c.mmd.motion->sourcePath : std::string{};
+                OpenMmdMusicOnGameThread(c, *incomingMusic, true);
             }
         }
 
@@ -2642,21 +2931,45 @@ CabbirdStatusV1 CABBIRD_CALL GameUpdateCallback(void* raw, const CabbirdIl2CppAp
         }
         if (cmd.mmdTogglePlay) {
             if (c.mmd.motion || !c.mmd.cameraKeys.empty()) {
+                const bool wasPlaying = c.mmd.playing;
                 c.mmd.playing = !c.mmd.playing;
                 c.mmd.hasLastTick = false;
                 if (c.mmd.playing && c.mmd.motion && c.mmd.motion->frameCount > 1 &&
                     c.mmd.currentFrame >= static_cast<double>(c.mmd.motion->frameCount - 1) - 1e-3) {
                     c.mmd.currentFrame = 0.0;
                 }
+                if (!wasPlaying && c.mmd.playing) {
+                    if (c.mmd.musicOpened) {
+                        ++c.mmd.musicSeekSerial;
+                        c.mmd.musicSeekPending = true;
+                        c.mmd.musicSeekImmediate = true;
+                    }
+                    if (!c.mmd.cameraKeys.empty() && c.mmd.camSettings.followCharacter &&
+                        c.mmd.currentFrame <= 1e-3 && c.mmd.camOnlyFrame <= 1e-3) {
+                        RefreshMmdCameraAnchorLive(c, rt, true);
+                    }
+                }
             }
         }
         if (cmd.mmdSetPlaying) {
             if (c.mmd.motion || !c.mmd.cameraKeys.empty()) {
+                const bool wasPlaying = c.mmd.playing;
                 c.mmd.playing = cmd.mmdWantPlaying;
                 c.mmd.hasLastTick = false;
                 if (c.mmd.playing && c.mmd.motion && c.mmd.motion->frameCount > 1 &&
                     c.mmd.currentFrame >= static_cast<double>(c.mmd.motion->frameCount - 1) - 1e-3) {
                     c.mmd.currentFrame = 0.0;
+                }
+                if (!wasPlaying && c.mmd.playing) {
+                    if (c.mmd.musicOpened) {
+                        ++c.mmd.musicSeekSerial;
+                        c.mmd.musicSeekPending = true;
+                        c.mmd.musicSeekImmediate = true;
+                    }
+                    if (!c.mmd.cameraKeys.empty() && c.mmd.camSettings.followCharacter &&
+                        c.mmd.currentFrame <= 1e-3 && c.mmd.camOnlyFrame <= 1e-3) {
+                        RefreshMmdCameraAnchorLive(c, rt, true);
+                    }
                 }
             }
         }
@@ -2667,6 +2980,15 @@ CabbirdStatusV1 CABBIRD_CALL GameUpdateCallback(void* raw, const CabbirdIl2CppAp
             c.mmd.hasLastTick = false;
             c.mmd.lastAuthoredRootChar = {};
             c.mmd.lastAppliedRootChar = {};
+            if (c.mmd.musicPlayer.IsOpened()) {
+                std::string ignored;
+                static_cast<void>(c.mmd.musicPlayer.Stop(ignored));
+                c.mmd.musicPlaying = false;
+                c.mmd.musicPositionSec = 0.0;
+                c.mmd.musicSeekPending = false;
+                c.mmd.musicSeekImmediate = false;
+                c.mmd.musicSinceResyncSec = mmd::kMusicResyncIntervalSec;
+            }
             RestoreBlendShapes(c, rt);
         }
         if (cmd.mmdUnload) {
@@ -2703,6 +3025,19 @@ CabbirdStatusV1 CABBIRD_CALL GameUpdateCallback(void* raw, const CabbirdIl2CppAp
             c.mmd.currentFrame = 0.0;
             c.mmd.lastAuthoredRootChar = {};
             c.mmd.lastAppliedRootChar = {};
+            if (c.mmd.musicPlayer.IsOpened()) {
+                if (c.mmd.musicWasAutoPaired) {
+                    CloseMmdMusicState(c);
+                } else {
+                    std::string ignored;
+                    static_cast<void>(c.mmd.musicPlayer.Stop(ignored));
+                    c.mmd.musicPlaying = false;
+                    c.mmd.musicPositionSec = 0.0;
+                    c.mmd.musicSeekPending = false;
+                    c.mmd.musicSeekImmediate = false;
+                }
+            }
+            c.mmd.musicPairedForMotion.clear();
             RestoreActiveAnimationAndBones(c, rt, true);
         }
         if (cmd.mmdHasSeek) {
@@ -2712,6 +3047,15 @@ CabbirdStatusV1 CABBIRD_CALL GameUpdateCallback(void* raw, const CabbirdIl2CppAp
             } else if (!c.mmd.cameraKeys.empty()) {
                 c.mmd.camOnlyFrame = std::clamp(cmd.mmdSeekFrame, 0.0, static_cast<double>(c.mmd.cameraKeys.back().frame));
             }
+            ++c.mmd.musicSeekSerial;
+            c.mmd.musicSeekPending = true;
+        }
+        if (cmd.mmdMusicClear) {
+            CloseMmdMusicState(c);
+            c.mmd.musicPairedForMotion = c.mmd.motion ? c.mmd.motion->sourcePath : std::string{};
+        }
+        if (cmd.mmdMusicHasMute) {
+            c.mmd.musicMuted = cmd.mmdMusicWantMute;
         }
         if (cmd.mmdCamClear) {
             c.mmd.camSettings.enabled = false;
@@ -2732,11 +3076,17 @@ CabbirdStatusV1 CABBIRD_CALL GameUpdateCallback(void* raw, const CabbirdIl2CppAp
             }
         } else if (c.mmd.camSettings.enabled && cam && c.unity.IsUnityObjectAlive(rt, cam)) {
             EnsureCameraTakeover(c, rt, cam);
-            if (!c.mmd.camAnchor.valid) CaptureMmdCameraAnchor(c, rt);
+            if (!c.mmd.camAnchor.valid) {
+                CaptureMmdCameraAnchor(c, rt);
+            } else if (c.mmd.camSettings.followCharacter) {
+                RefreshMmdCameraAnchorLive(c, rt, !c.mmd.playing);
+            }
         }
         if (cmd.mmdCamReanchor) {
             CaptureMmdCameraAnchor(c, rt);
         }
+
+        StepMmdMusic(c);
 
         Object* activeGo = c.activeGoHandle ? api->il2cpp_gchandle_get_target(c.activeGoHandle) : nullptr;
         if (c.activeGoHandle && (!activeGo || !c.unity.IsUnityObjectAlive(rt, activeGo))) {
@@ -2818,6 +3168,7 @@ CabbirdStatusV1 CABBIRD_CALL CleanupWithRuntime(void* raw, const CabbirdIl2CppAp
         if (!api || api->struct_size < sizeof(*api) || api->api_version != 1) return Ok();
         auto& c = *static_cast<Context*>(raw);
         Runtime rt(*api);
+        CloseMmdMusicState(c);
         c.mmd.camSettings.enabled = false;
         RestoreOrbitCamera(c, rt);
         ReleaseCameraTakeoverIfIdle(c, rt);
@@ -2874,7 +3225,13 @@ bool PathHasExtLower(const std::filesystem::path& p, std::string_view extLower) 
     return ToLowerAscii(PathToUtf8(p.extension())) == extLower;
 }
 
-std::optional<std::string> BrowseFileDialogWorker(std::string_view initialUtf8, bool cameraOnly) {
+enum class BrowseKind : int {
+    Motion = 0,
+    Camera,
+    Audio
+};
+
+std::optional<std::string> BrowseFileDialogWorker(std::string_view initialUtf8, BrowseKind kind) {
     struct ComGuard {
         HRESULT hr{};
         ComGuard() : hr(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)) {}
@@ -2903,8 +3260,14 @@ std::optional<std::string> BrowseFileDialogWorker(std::string_view initialUtf8, 
         {L"MMD Camera VMD (*.vmd)", L"*.vmd"},
         {L"All Files (*.*)", L"*.*"}
     };
-    if (cameraOnly) {
+    const COMDLG_FILTERSPEC audioFilters[]{
+        {L"Audio (*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.wma;*.flac)", L"*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.wma;*.flac"},
+        {L"All Files (*.*)", L"*.*"}
+    };
+    if (kind == BrowseKind::Camera) {
         static_cast<void>(dialog->SetFileTypes(static_cast<UINT>(std::size(camFilters)), camFilters));
+    } else if (kind == BrowseKind::Audio) {
+        static_cast<void>(dialog->SetFileTypes(static_cast<UINT>(std::size(audioFilters)), audioFilters));
     } else {
         static_cast<void>(dialog->SetFileTypes(static_cast<UINT>(std::size(motionFilters)), motionFilters));
     }
@@ -3008,12 +3371,30 @@ void ExecuteLoadMmdMotionWorker(Context& c, const std::string& pathUtf8,
 
     auto bindings = mmd::BuildMorphBindings(built->morphTracks, morphSlots);
 
+    // Pre-scan sibling audio and build its MP3 frame table on the Worker thread (zero I/O on Game thread).
+    std::optional<PendingMmdMusicResult> siblingMusic;
+    const std::filesystem::path sib = mmd::FindSiblingAudioPath(filePath);
+    if (!sib.empty()) {
+        PendingMmdMusicResult sibRes;
+        sibRes.filePath = sib;
+        sibRes.utf8Path = PathToUtf8(sib);
+        sibRes.displayName = PathToUtf8(sib.filename());
+        if (PathHasExtLower(sib, ".mp3")) {
+            static_cast<void>(mmd::BuildMp3FrameTableFromFile(sib, sibRes.frameTable));
+        }
+        sibRes.autoPaired = true;
+        sibRes.pairedMotionPath = pathUtf8;
+        siblingMusic = std::move(sibRes);
+    }
+
     const std::string frameStr = std::to_string(built->frameCount);
     const std::string boneStr = std::to_string(built->mappedBoneCount);
     const size_t builtBoneCount = targetSkel.bones.size();
     {
         std::scoped_lock lock(c.mmdMutex);
-        c.pendingMmdMotion = PendingMmdMotionResult{std::move(built), std::move(bindings), targetId, builtBoneCount};
+        c.pendingMmdMotion = PendingMmdMotionResult{
+            std::move(built), std::move(bindings), targetId, builtBoneCount, std::move(siblingMusic)
+        };
     }
 
     const std::string_view args[]{displayName, frameStr, boneStr};
@@ -3046,6 +3427,30 @@ void ExecuteLoadMmdCameraWorker(Context& c, const std::string& pathUtf8) {
     SetNotice(c, c.text.Format("notice.mmd-cam-loaded", "Loaded camera {0} ({1} keys)", args));
 }
 
+void ExecuteLoadMmdMusicWorker(Context& c, const std::string& pathUtf8) {
+    if (pathUtf8.empty()) return;
+    const std::filesystem::path filePath = PathFromUtf8(pathUtf8);
+    const std::string displayName = PathToUtf8(filePath.filename());
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(filePath, ec) || ec) {
+        const std::string_view args[]{displayName.empty() ? pathUtf8 : displayName};
+        SetNotice(c, c.text.Format("notice.mmd-music-failed", "Failed to load music: {0}", args));
+        return;
+    }
+
+    PendingMmdMusicResult res;
+    res.filePath = filePath;
+    res.utf8Path = pathUtf8;
+    res.displayName = displayName;
+    if (PathHasExtLower(filePath, ".mp3")) {
+        static_cast<void>(mmd::BuildMp3FrameTableFromFile(filePath, res.frameTable));
+    }
+    {
+        std::scoped_lock lock(c.mmdMutex);
+        c.pendingMmdMusic = std::move(res);
+    }
+}
+
 void CABBIRD_CALL RunWorkerIoTask(void* raw, CabbirdGenerationHandleV1) noexcept {
     auto& c = *static_cast<Context*>(raw);
     try {
@@ -3059,7 +3464,7 @@ void CABBIRD_CALL RunWorkerIoTask(void* raw, CabbirdGenerationHandleV1) noexcept
                 if (c.fileDialogOpen.exchange(true, std::memory_order_acq_rel)) continue;
                 std::optional<std::string> picked;
                 try {
-                    picked = BrowseFileDialogWorker(job.path, false);
+                    picked = BrowseFileDialogWorker(job.path, BrowseKind::Motion);
                 } catch (...) {}
                 c.fileDialogOpen.store(false, std::memory_order_release);
                 if (picked && !picked->empty()) {
@@ -3086,7 +3491,7 @@ void CABBIRD_CALL RunWorkerIoTask(void* raw, CabbirdGenerationHandleV1) noexcept
                 if (c.fileDialogOpen.exchange(true, std::memory_order_acq_rel)) continue;
                 std::optional<std::string> picked;
                 try {
-                    picked = BrowseFileDialogWorker(job.path, true);
+                    picked = BrowseFileDialogWorker(job.path, BrowseKind::Camera);
                 } catch (...) {}
                 c.fileDialogOpen.store(false, std::memory_order_release);
                 if (picked && !picked->empty()) {
@@ -3105,6 +3510,31 @@ void CABBIRD_CALL RunWorkerIoTask(void* raw, CabbirdGenerationHandleV1) noexcept
             }
             if (job.kind == WorkerJobKind::LoadMmdCamera) {
                 ExecuteLoadMmdCameraWorker(c, job.path);
+                continue;
+            }
+            if (job.kind == WorkerJobKind::BrowseMmdMusic) {
+                if (c.fileDialogOpen.exchange(true, std::memory_order_acq_rel)) continue;
+                std::optional<std::string> picked;
+                try {
+                    picked = BrowseFileDialogWorker(job.path, BrowseKind::Audio);
+                } catch (...) {}
+                c.fileDialogOpen.store(false, std::memory_order_release);
+                if (picked && !picked->empty()) {
+                    {
+                        std::scoped_lock lock(c.mmdMutex);
+                        c.pickedMusicPath = *picked;
+                    }
+                    {
+                        std::scoped_lock lock(c.settingsMutex);
+                        if (picked->size() <= 520) c.settings.mmdMusicPath = *picked;
+                    }
+                    QueueSaveSettings(c);
+                    ExecuteLoadMmdMusicWorker(c, *picked);
+                }
+                continue;
+            }
+            if (job.kind == WorkerJobKind::LoadMmdMusic) {
+                ExecuteLoadMmdMusicWorker(c, job.path);
                 continue;
             }
 
@@ -4020,14 +4450,14 @@ void DrawTargetAndSettingsTab(Context& c, const CabbirdUiServiceV1* ui, Settings
 
     ui->separator(u);
 
-    if (ui->checkbox(u, StringView(c.text.Text("overlay.show", "Show 3D Skeleton")), &s.showSkeleton)) {
+    if (ui->checkbox(u, StringView(c.text.Text("overlay.show", "Show Skeleton Points")), &s.showSkeleton)) {
         settingsChanged = true;
     }
     ui->same_line(u, 0.f, 12.f);
-    if (ui->checkbox(u, StringView(c.text.Text("overlay.gizmo", "Rotation Gizmo")), &s.showGizmo)) {
+    if (ui->checkbox(u, StringView(c.text.Text("overlay.gizmo", "Show Rotation Rings")), &s.showGizmo)) {
         settingsChanged = true;
     }
-    if (ui->checkbox(u, StringView(c.text.Text("overlay.body-only", "Body Bones Only")), &s.bodyOnly)) {
+    if (ui->checkbox(u, StringView(c.text.Text("overlay.body-only", "Body Only (Hide Hair/Cloth)")), &s.bodyOnly)) {
         settingsChanged = true;
     }
     if (s.bodyOnly) {
@@ -4039,19 +4469,19 @@ void DrawTargetAndSettingsTab(Context& c, const CabbirdUiServiceV1* ui, Settings
     if (ui->checkbox(u, StringView(c.text.Text("overlay.tooltip", "Hover Bone Tooltip")), &s.showTooltip)) {
         settingsChanged = true;
     }
-    if (ui->checkbox(u, StringView(c.text.Text("edit.limb-ik", "2-Bone Limb IK (Hands/Feet)")), &s.enableLimbIk)) {
+    if (ui->checkbox(u, StringView(c.text.Text("edit.limb-ik", "Limb IK (Hands/Feet)")), &s.enableLimbIk)) {
         settingsChanged = true;
     }
     if (s.enableLimbIk) {
         ui->same_line(u, 0.f, 12.f);
-        if (ui->checkbox(u, StringView(c.text.Text("edit.lock-leg", "Lock Leg IK Plane")), &s.lockLegPlane)) {
+        if (ui->checkbox(u, StringView(c.text.Text("edit.lock-leg", "Lock Leg Plane")), &s.lockLegPlane)) {
             settingsChanged = true;
         }
     }
-    if (ui->checkbox(u, StringView(c.text.Text("edit.joint-limits", "Anatomical Joint Limits")), &s.enableJointLimits)) {
+    if (ui->checkbox(u, StringView(c.text.Text("edit.joint-limits", "Joint Limits")), &s.enableJointLimits)) {
         settingsChanged = true;
     }
-    if (ui->slider_float(u, StringView(c.text.Text("overlay.joint-size", "Joint Radius (px)")),
+    if (ui->slider_float(u, StringView(c.text.Text("overlay.joint-size", "Point Size")),
                          &s.jointRadius, 3.f, 14.f)) {
         settingsChanged = true;
     }
@@ -4059,33 +4489,33 @@ void DrawTargetAndSettingsTab(Context& c, const CabbirdUiServiceV1* ui, Settings
     ui->separator(u);
 
     int orbitOn = c.renderSnap.orbitActive ? 1 : 0;
-    if (ui->checkbox(u, StringView(c.text.Text("camera.orbit", "Pose Orbit Camera")), &orbitOn)) {
+    if (ui->checkbox(u, StringView(c.text.Text("camera.orbit", "Pose Camera (Mouse)")), &orbitOn)) {
         std::scoped_lock lock(c.commandMutex);
         c.pending.hasOrbitToggle = true;
         c.pending.wantOrbitEnabled = (orbitOn != 0);
     }
     if (c.renderSnap.orbitActive) {
         float liveFov = c.renderSnap.orbit.initialized ? c.renderSnap.orbit.fovDeg : s.orbitFov;
-        if (ui->slider_float(u, StringView(c.text.Text("camera.fov", "Camera FOV")), &liveFov, 15.f, 110.f)) {
+        if (ui->slider_float(u, StringView(c.text.Text("camera.fov", "FOV")), &liveFov, 15.f, 110.f)) {
             s.orbitFov = liveFov;
             settingsChanged = true;
             std::scoped_lock lock(c.commandMutex);
             c.pending.hasOrbitFov = true;
             c.pending.orbitFov = liveFov;
         }
-        if (ui->button_enabled(u, StringView(c.text.Text("camera.focus-joint", "Focus Selected")), 0.f, 0.f,
+        if (ui->button_enabled(u, StringView(c.text.Text("camera.focus-joint", "Focus Selected Joint")), 0.f, 0.f,
                                c.selectedBone >= 0 ? 1 : 0)) {
             std::scoped_lock lock(c.commandMutex);
             c.pending.orbitFocusSelected = true;
             c.pending.orbitFocusBone = c.selectedBone;
         }
         ui->same_line(u, 0.f, 6.f);
-        if (ui->button(u, StringView(c.text.Text("camera.reset", "Reset View")), 0.f, 0.f)) {
+        if (ui->button(u, StringView(c.text.Text("camera.reset", "Return to Game View")), 0.f, 0.f)) {
             std::scoped_lock lock(c.commandMutex);
             c.pending.orbitResetView = true;
         }
         UiTextWrapped(ui, c.text.Text("camera.hint",
-            "Empty space: RMB orbit, MMB pan, Wheel zoom; Joints: LMB drag position (+Wheel depth), RMB twist"));
+            "Empty space: RMB orbit, MMB pan, Wheel zoom; Joints: LMB drag (+Wheel depth), RMB twist"));
     }
 
     ui->separator(u);
@@ -4149,16 +4579,16 @@ void DrawMmdTab(Context& c, const CabbirdUiServiceV1* ui, Settings& s, bool& set
 
     const int canBrowse = (!ms.fileDialogBusy && !ms.busyLoading) ? 1 : 0;
     const int canLoad = (c.renderSnap.targetAlive && !ms.busyLoading && c.mmdMotionPathBuf[0] != '\0') ? 1 : 0;
-    if (ui->button_enabled(u, StringView(c.text.Text("mmd.browse", "Browse...") + "##bp_mmd_brw"), 0.f, 0.f,
+    if (ui->button_enabled(u, StringView(c.text.Text("mmd.browse", "Choose file") + "##bp_mmd_brw"), 0.f, 0.f,
                            (c.renderSnap.targetAlive && canBrowse) ? 1 : 0)) {
         QueueWorkerIo(c, {WorkerJobKind::BrowseMmdMotion, c.mmdMotionPathBuf, {}, s.mmdReferenceMode, buildRetargetOptions()});
     }
     ui->same_line(u, 0.f, 6.f);
-    if (ui->button_enabled(u, StringView(c.text.Text("mmd.load", "Load VMD / VPD") + "##bp_mmd_load"), 0.f, 0.f, canLoad)) {
+    if (ui->button_enabled(u, StringView(c.text.Text("mmd.load", "Load motion") + "##bp_mmd_load"), 0.f, 0.f, canLoad)) {
         QueueWorkerIo(c, {WorkerJobKind::LoadMmdMotion, c.mmdMotionPathBuf, {}, s.mmdReferenceMode, buildRetargetOptions()});
     }
     ui->same_line(u, 0.f, 6.f);
-    if (ui->button_enabled(u, StringView(c.text.Text("mmd.unload", "Unload") + "##bp_mmd_unload"), 0.f, 0.f,
+    if (ui->button_enabled(u, StringView(c.text.Text("mmd.unload", "Unload motion") + "##bp_mmd_unload"), 0.f, 0.f,
                            ms.motionLoaded ? 1 : 0)) {
         std::scoped_lock lock(c.commandMutex);
         c.pending.mmdUnload = true;
@@ -4171,7 +4601,7 @@ void DrawMmdTab(Context& c, const CabbirdUiServiceV1* ui, Settings& s, bool& set
     const std::string refLabels[3]{
         c.text.Text("mmd.ref.pmx", "Standard Miku PMX"),
         c.text.Text("mmd.ref.unity", "Unity Miku V4C"),
-        c.text.Text("mmd.ref.endfield", "Endfield Standard A")
+        c.text.Text("mmd.ref.endfield", "Endfield Standard MMD / A")
     };
 
     if (ms.motionLoaded) {
@@ -4185,7 +4615,7 @@ void DrawMmdTab(Context& c, const CabbirdUiServiceV1* ui, Settings& s, bool& set
 
         const int recIdx = std::clamp(ms.recommendedReference, 0, 2);
         const std::string_view recArgs[]{refLabels[recIdx]};
-        UiTextWrapped(ui, c.text.Format("mmd.recommend", "Recommended rig: {0}", recArgs));
+        UiTextWrapped(ui, c.text.Format("mmd.recommend", "Recommended reference: {0}", recArgs));
     }
 
     ui->separator(u);
@@ -4212,13 +4642,28 @@ void DrawMmdTab(Context& c, const CabbirdUiServiceV1* ui, Settings& s, bool& set
     ui->text(u, StringView(c.text.Text("mmd.shortcut-space", "Space: Play / Pause")));
 
     if (hasAnyPlayable && ms.frameCount > 1) {
-        float frameVal = static_cast<float>(ms.currentFrame);
-        const float maxFrame = static_cast<float>(ms.frameCount - 1);
-        if (ui->slider_float(u, StringView(c.text.Text("mmd.frame", "Frame") + "##bp_mmd_frm"),
-                             &frameVal, 0.f, maxFrame)) {
+        const uint32_t maxFrameInt = ms.frameCount - 1;
+        const double fps = (ms.fps > 1e-3) ? ms.fps : 30.0;
+        const float durationSec = static_cast<float>(static_cast<double>(maxFrameInt) / fps);
+        float timeSec = std::clamp(static_cast<float>(ms.currentFrame / fps), 0.f, durationSec);
+        if (durationSec > 0.f &&
+            ui->slider_float(u, StringView(c.text.Text("mmd.time", "Time (s)") + "##bp_mmd_time"),
+                             &timeSec, 0.f, durationSec)) {
             std::scoped_lock lock(c.commandMutex);
             c.pending.mmdHasSeek = true;
-            c.pending.mmdSeekFrame = static_cast<double>(frameVal);
+            c.pending.mmdSeekFrame = std::clamp(static_cast<double>(timeSec) * fps,
+                                                0.0, static_cast<double>(maxFrameInt));
+        }
+        if (ui->input_uint32) {
+            uint32_t frameInt = std::min<uint32_t>(
+                static_cast<uint32_t>(std::llround(std::max(0.0, ms.currentFrame))), maxFrameInt);
+            if (ui->input_uint32(u, StringView(c.text.Text("mmd.frame", "Frame") + "##bp_mmd_frm"),
+                                 &frameInt, 1u, 10u)) {
+                frameInt = std::min(frameInt, maxFrameInt);
+                std::scoped_lock lock(c.commandMutex);
+                c.pending.mmdHasSeek = true;
+                c.pending.mmdSeekFrame = static_cast<double>(frameInt);
+            }
         }
     }
 
@@ -4229,26 +4674,32 @@ void DrawMmdTab(Context& c, const CabbirdUiServiceV1* ui, Settings& s, bool& set
     }
     ui->same_line(u, 0.f, 6.f);
     if (ui->slider_float(u, StringView(c.text.Text("mmd.speed", "Speed") + "##bp_mmd_spd"),
-                         &s.mmdSpeed, 0.1f, 2.5f)) {
+                         &s.mmdSpeed, 0.1f, 1.9f)) {
         settingsChanged = true;
         mmdRuntimeChanged = true;
     }
+    if (ui->button(u, StringView(c.text.Text("anim.speed-reset", "1.0x") + "##bp_mmd_amp1"), 48.f, 0.f)) {
+        s.mmdAmpMaster = 1.f;
+        settingsChanged = true;
+        mmdRuntimeChanged = true;
+    }
+    ui->same_line(u, 0.f, 6.f);
     if (ui->slider_float(u, StringView(c.text.Text("mmd.amp-master", "Amplitude") + "##bp_mmd_amp"),
                          &s.mmdAmpMaster, 0.f, 2.f)) {
         settingsChanged = true;
         mmdRuntimeChanged = true;
     }
 
-    if (ui->checkbox(u, StringView(c.text.Text("mmd.apply-root", "Root Motion") + "##bp_mmd_root"), &s.mmdApplyRoot)) {
+    if (ui->checkbox(u, StringView(c.text.Text("mmd.apply-root", "Apply displacement") + "##bp_mmd_root"), &s.mmdApplyRoot)) {
         settingsChanged = true;
         mmdRuntimeChanged = true;
     }
     ui->same_line(u, 0.f, 10.f);
-    if (ui->checkbox(u, StringView(c.text.Text("mmd.lock-planar", "Lock Planar") + "##bp_mmd_pln"), &s.mmdLockPlanar)) {
+    if (ui->checkbox(u, StringView(c.text.Text("mmd.lock-planar", "Lock planar") + "##bp_mmd_pln"), &s.mmdLockPlanar)) {
         settingsChanged = true;
         mmdRuntimeChanged = true;
     }
-    if (ui->checkbox(u, StringView(c.text.Text("mmd.expressions", "Facial Morphs") + "##bp_mmd_expr"), &s.mmdPlayExpressions)) {
+    if (ui->checkbox(u, StringView(c.text.Text("mmd.expressions", "Play MMD expressions") + "##bp_mmd_expr"), &s.mmdPlayExpressions)) {
         settingsChanged = true;
         mmdRuntimeChanged = true;
     }
@@ -4266,7 +4717,7 @@ void DrawMmdTab(Context& c, const CabbirdUiServiceV1* ui, Settings& s, bool& set
 
     ui->separator(u);
 
-    ui->text(u, StringView(c.text.Text("mmd.ref-label", "Reference Rig")));
+    ui->text(u, StringView(c.text.Text("mmd.ref-label", "MMD Source Reference")));
     for (int i = 0; i < 3; ++i) {
         if (i > 0) ui->same_line(u, 0.f, 4.f);
         const std::string lbl = refLabels[i] + "##bp_mmd_ref_" + std::to_string(i);
@@ -4276,9 +4727,9 @@ void DrawMmdTab(Context& c, const CabbirdUiServiceV1* ui, Settings& s, bool& set
         }
     }
 
-    ui->text(u, StringView(c.text.Text("mmd.ik-label", "Source IK")));
+    ui->text(u, StringView(c.text.Text("mmd.ik-label", "Motion IK")));
     const std::string ikLabels[3]{
-        c.text.Text("mmd.ik.follow", "Follow VMD"),
+        c.text.Text("mmd.ik.follow", "Follow Motion"),
         c.text.Text("mmd.ik.on", "Force On"),
         c.text.Text("mmd.ik.off", "Force Off")
     };
@@ -4293,17 +4744,18 @@ void DrawMmdTab(Context& c, const CabbirdUiServiceV1* ui, Settings& s, bool& set
 
     ui->separator(u);
 
-    ui->text(u, StringView(c.text.Text("mmd.cam-section", "MMD Camera Track")));
+    ui->text(u, StringView(c.text.Text("mmd.cam-section", "Camera")));
     if (ui->input_text(u, StringView(c.text.Text("mmd.cam-path", "Camera VMD") + "##bp_cam_path"),
                        c.mmdCameraPathBuf, sizeof(c.mmdCameraPathBuf), CABBIRD_UI_TEXT_INPUT_V1_NONE)) {
         s.mmdCameraPath = c.mmdCameraPathBuf;
         settingsChanged = true;
     }
-    if (ui->button_enabled(u, StringView(c.text.Text("mmd.browse", "Browse...") + "##bp_cam_brw"), 0.f, 0.f, canBrowse)) {
-        QueueWorkerIo(c, {WorkerJobKind::BrowseMmdCamera, c.mmdCameraPathBuf, {}, 0, {}});
+    if (ui->button_enabled(u, StringView(c.text.Text("mmd.browse", "Choose file") + "##bp_cam_brw"), 0.f, 0.f, canBrowse)) {
+        const std::string initDir = (c.mmdCameraPathBuf[0] != '\0') ? c.mmdCameraPathBuf : c.mmdMotionPathBuf;
+        QueueWorkerIo(c, {WorkerJobKind::BrowseMmdCamera, initDir, {}, 0, {}});
     }
     ui->same_line(u, 0.f, 6.f);
-    if (ui->button_enabled(u, StringView(c.text.Text("mmd.cam-load", "Load Camera") + "##bp_cam_load"), 0.f, 0.f,
+    if (ui->button_enabled(u, StringView(c.text.Text("mmd.cam-load", "Load camera VMD") + "##bp_cam_load"), 0.f, 0.f,
                            c.mmdCameraPathBuf[0] != '\0' ? 1 : 0)) {
         QueueWorkerIo(c, {WorkerJobKind::LoadMmdCamera, c.mmdCameraPathBuf, {}, 0, {}});
     }
@@ -4317,49 +4769,49 @@ void DrawMmdTab(Context& c, const CabbirdUiServiceV1* ui, Settings& s, bool& set
     if (ms.cameraLoaded) {
         const std::string kStr = std::to_string(ms.cameraKeyCount);
         const std::string_view cArgs[]{ms.cameraName, kStr};
-        UiTextWrapped(ui, c.text.Format("mmd.cam-loaded-summary", "Camera: {0} ({1} keys)", cArgs));
+        UiTextWrapped(ui, c.text.Format("mmd.cam-loaded-summary", "{0} ({1} keys)", cArgs));
 
         int camOn = ms.cameraEnabled ? 1 : 0;
-        if (ui->checkbox(u, StringView(c.text.Text("mmd.cam-enable", "Enable MMD Camera") + "##bp_cam_en"), &camOn)) {
+        if (ui->checkbox(u, StringView(c.text.Text("mmd.cam-enable", "Drive camera") + "##bp_cam_en"), &camOn)) {
             std::scoped_lock lock(c.commandMutex);
             c.pending.mmdCamHasEnable = true;
             c.pending.mmdCamWantEnable = (camOn != 0);
         }
-        if (ui->checkbox(u, StringView(c.text.Text("mmd.cam-follow", "Follow Character") + "##bp_cam_flw"), &s.mmdCamFollow)) {
+        if (ui->checkbox(u, StringView(c.text.Text("mmd.cam-follow", "Follow target") + "##bp_cam_flw"), &s.mmdCamFollow)) {
             settingsChanged = true;
             mmdRuntimeChanged = true;
         }
         ui->same_line(u, 0.f, 8.f);
-        if (ui->checkbox(u, StringView(c.text.Text("mmd.cam-autocut", "Auto Cut") + "##bp_cam_cut"), &s.mmdCamAutoCut)) {
+        if (ui->checkbox(u, StringView(c.text.Text("mmd.cam-autocut", "Hard cut adjacent keys") + "##bp_cam_cut"), &s.mmdCamAutoCut)) {
             settingsChanged = true;
             mmdRuntimeChanged = true;
         }
         ui->same_line(u, 0.f, 8.f);
-        if (ui->checkbox(u, StringView(c.text.Text("mmd.cam-mirror", "Mirror Camera") + "##bp_cam_mir"), &s.mmdCamMirror)) {
+        if (ui->checkbox(u, StringView(c.text.Text("mmd.cam-mirror", "Mirror camera") + "##bp_cam_mir"), &s.mmdCamMirror)) {
             settingsChanged = true;
             mmdRuntimeChanged = true;
         }
-        if (ui->slider_float(u, StringView(c.text.Text("mmd.cam-dist", "Distance Scale") + "##bp_cam_dst"),
-                             &s.mmdCamDistScale, 0.2f, 3.f)) {
+        if (ui->slider_float(u, StringView(c.text.Text("mmd.cam-dist", "Camera distance scale") + "##bp_cam_dst"),
+                             &s.mmdCamDistScale, 0.1f, 1.9f)) {
             settingsChanged = true;
             mmdRuntimeChanged = true;
         }
-        if (ui->slider_float(u, StringView(c.text.Text("mmd.cam-fov-offset", "FOV Offset") + "##bp_cam_fov"),
+        if (ui->slider_float(u, StringView(c.text.Text("mmd.cam-fov-offset", "Camera FOV offset (deg)") + "##bp_cam_fov"),
                              &s.mmdCamFovOffset, -45.f, 45.f)) {
             settingsChanged = true;
             mmdRuntimeChanged = true;
         }
-        if (ui->slider_float(u, StringView(c.text.Text("mmd.cam-yaw-offset", "Yaw Offset") + "##bp_cam_yaw"),
+        if (ui->slider_float(u, StringView(c.text.Text("mmd.cam-yaw-offset", "Camera yaw (deg)") + "##bp_cam_yaw"),
                              &s.mmdCamYawOffset, -180.f, 180.f)) {
             settingsChanged = true;
             mmdRuntimeChanged = true;
         }
-        if (ui->slider_float(u, StringView(c.text.Text("mmd.cam-offset-y", "Height Offset (m)") + "##bp_cam_y"),
+        if (ui->slider_float(u, StringView(c.text.Text("mmd.cam-offset-y", "Vertical offset (m)") + "##bp_cam_y"),
                              &s.mmdCamOffsetY, -2.f, 2.f)) {
             settingsChanged = true;
             mmdRuntimeChanged = true;
         }
-        if (ui->button(u, StringView(c.text.Text("mmd.cam-reset", "Reset Camera") + "##bp_cam_rst"), 0.f, 0.f)) {
+        if (ui->button(u, StringView(c.text.Text("mmd.cam-reset", "Reset camera VMD adjustments") + "##bp_cam_rst"), 0.f, 0.f)) {
             s.mmdCamFollow = 1;
             s.mmdCamAutoCut = 1;
             s.mmdCamMirror = 0;
@@ -4372,6 +4824,76 @@ void DrawMmdTab(Context& c, const CabbirdUiServiceV1* ui, Settings& s, bool& set
             std::scoped_lock lock(c.commandMutex);
             c.pending.mmdCamReanchor = true;
         }
+    }
+
+    ui->separator(u);
+
+    ui->text(u, StringView(c.text.Text("mmd.music-section", "Music")));
+    if (ui->input_text(u, StringView(c.text.Text("mmd.music-path", "Music file") + "##bp_mus_path"),
+                       c.mmdMusicPathBuf, sizeof(c.mmdMusicPathBuf), CABBIRD_UI_TEXT_INPUT_V1_NONE)) {
+        s.mmdMusicPath = c.mmdMusicPathBuf;
+        settingsChanged = true;
+    }
+    if (ui->button_enabled(u, StringView(c.text.Text("mmd.music-pick", "Choose music") + "##bp_mus_brw"), 0.f, 0.f, canBrowse)) {
+        const std::string initDir = (c.mmdMusicPathBuf[0] != '\0') ? c.mmdMusicPathBuf : c.mmdMotionPathBuf;
+        QueueWorkerIo(c, {WorkerJobKind::BrowseMmdMusic, initDir, {}, 0, {}});
+    }
+    ui->same_line(u, 0.f, 6.f);
+    if (ui->button_enabled(u, StringView(c.text.Text("mmd.music-load", "Load music") + "##bp_mus_load"), 0.f, 0.f,
+                           c.mmdMusicPathBuf[0] != '\0' ? 1 : 0)) {
+        QueueWorkerIo(c, {WorkerJobKind::LoadMmdMusic, c.mmdMusicPathBuf, {}, 0, {}});
+    }
+    ui->same_line(u, 0.f, 6.f);
+    if (ui->button_enabled(u, StringView(c.text.Text("mmd.music-clear", "Clear") + "##bp_mus_clr"), 0.f, 0.f,
+                           ms.musicLoaded ? 1 : 0)) {
+        std::scoped_lock lock(c.commandMutex);
+        c.pending.mmdMusicClear = true;
+    }
+
+    if (ms.musicLoaded) {
+        auto fmtAudioTime = [](double sec) -> std::string {
+            if (!std::isfinite(sec) || sec < 0.0) sec = 0.0;
+            const int totalTenths = static_cast<int>(std::floor(sec * 10.0 + 1e-6));
+            const int mins = totalTenths / 600;
+            const int secs = (totalTenths / 10) % 60;
+            const int tenths = totalTenths % 10;
+            char buf[32]{};
+            std::snprintf(buf, sizeof(buf), "%d:%02d.%d", mins, secs, tenths);
+            return buf;
+        };
+        const std::string posStr = fmtAudioTime(ms.musicPositionSec);
+        const std::string lenStr = fmtAudioTime(ms.musicLengthSec);
+        const std::string_view mArgs[]{ms.musicName, posStr, lenStr};
+        UiTextWrapped(ui, c.text.Format("mmd.music-summary", "{0}  {1} / {2}", mArgs));
+
+        int muted = ms.musicMuted ? 1 : 0;
+        if (ui->checkbox(u, StringView(c.text.Text("mmd.music-mute", "Mute") + "##bp_mus_mute"), &muted)) {
+            std::scoped_lock lock(c.commandMutex);
+            c.pending.mmdMusicHasMute = true;
+            c.pending.mmdMusicWantMute = (muted != 0);
+        }
+        float volVal = static_cast<float>(std::clamp(s.mmdMusicVolume, 0, 100));
+        if (ui->slider_float(u, StringView(c.text.Text("mmd.music-volume", "Volume") + "##bp_mus_vol"),
+                             &volVal, 0.f, 100.f)) {
+            s.mmdMusicVolume = std::clamp(static_cast<int>(std::lround(volVal)), 0, 100);
+            settingsChanged = true;
+            mmdRuntimeChanged = true;
+        }
+        if (ui->button(u, StringView(c.text.Text("btn.zero", "0") + "##bp_mus_off0"), 32.f, 0.f)) {
+            s.mmdMusicOffset = 0.f;
+            settingsChanged = true;
+            mmdRuntimeChanged = true;
+        }
+        ui->same_line(u, 0.f, 6.f);
+        if (ui->slider_float(u, StringView(c.text.Text("mmd.music-offset", "Music time offset (s)") + "##bp_mus_off"),
+                             &s.mmdMusicOffset, -5.f, 5.f)) {
+            settingsChanged = true;
+            mmdRuntimeChanged = true;
+        }
+    }
+    if (!ms.musicError.empty()) {
+        const std::string_view eArgs[]{ms.musicError};
+        UiTextWrapped(ui, c.text.Format("notice.mmd-music-failed", "Music: {0}", eArgs));
     }
 
     if (mmdRuntimeChanged) {
@@ -4669,6 +5191,7 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1* frameUi) noexcept {
             std::snprintf(c.skeletonPathBuf, sizeof(c.skeletonPathBuf), "%s", s.skeletonFilePath.c_str());
             std::snprintf(c.mmdMotionPathBuf, sizeof(c.mmdMotionPathBuf), "%s", s.mmdMotionPath.c_str());
             std::snprintf(c.mmdCameraPathBuf, sizeof(c.mmdCameraPathBuf), "%s", s.mmdCameraPath.c_str());
+            std::snprintf(c.mmdMusicPathBuf, sizeof(c.mmdMusicPathBuf), "%s", s.mmdMusicPath.c_str());
             c.pathBufsInitialized = true;
         }
         {
@@ -4682,6 +5205,11 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1* frameUi) noexcept {
                 std::snprintf(c.mmdCameraPathBuf, sizeof(c.mmdCameraPathBuf), "%s", c.pickedCameraPath->c_str());
                 s.mmdCameraPath = *c.pickedCameraPath;
                 c.pickedCameraPath.reset();
+            }
+            if (c.pickedMusicPath.has_value()) {
+                std::snprintf(c.mmdMusicPathBuf, sizeof(c.mmdMusicPathBuf), "%s", c.pickedMusicPath->c_str());
+                s.mmdMusicPath = *c.pickedMusicPath;
+                c.pickedMusicPath.reset();
             }
         }
 
@@ -5003,7 +5531,7 @@ CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(CabbirdPlug
         return {CABBIRD_STATUS_V1_INVALID_ARGUMENT, 0, {}};
     }
     descriptor->id = StringView("cabbird.better-pose");
-    descriptor->name = StringView("BetterPose");
+    descriptor->name = StringView("Better Pose");
     descriptor->author = StringView("Cabbird");
     descriptor->version = StringView("1.0.0");
     descriptor->on_load = Load;

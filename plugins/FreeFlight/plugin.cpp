@@ -18,15 +18,16 @@ struct Settings {
     int enabled{};
     float speed{10};
     std::uint32_t hotkey{VK_OEM_3};
+    int noClip{1};
     bool operator==(const Settings&) const = default;
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Settings, enabled, speed, hotkey)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Settings, enabled, speed, hotkey, noClip)
 Json Schema() {
-    return ObjectSchema({{"enabled", ToggleSchema()}, {"speed", NumberSchema(1, 200)},
+    return ObjectSchema({{"enabled", ToggleSchema()}, {"noClip", ToggleSchema()}, {"speed", NumberSchema(1, 200)},
                          {"hotkey", {{"type", "integer"}, {"minimum", 0}, {"maximum", 255}}}});
 }
 bool Valid(const Settings& settings) {
-    return Toggle(settings.enabled) && Range(settings.speed, 1, 200) && settings.hotkey <= 255;
+    return Toggle(settings.enabled) && Toggle(settings.noClip) && Range(settings.speed, 1, 200) && settings.hotkey <= 255;
 }
 struct Context {
     explicit Context(const CabbirdHostApiV1* host) : text(host) {}
@@ -37,6 +38,7 @@ struct Context {
     bool capturingHotkey{}, hotkeyError{};
     CabbirdInputSnapshotV1 captureInput{sizeof(captureInput)};
     std::atomic_bool enabled{}, running{};
+    std::atomic_bool noClip{true};
     std::atomic<float> speed{10};
     std::atomic<std::uint32_t> reported{};
     const CabbirdCoreServiceV1* core{};
@@ -138,6 +140,7 @@ bool ReleaseSummonGuard(Context& c) noexcept {
 // Caller holds settingsMutex while callbacks are active. Queue only schedules Worker I/O.
 void SaveSettings(Context& c) {
     c.enabled.store(c.settings.enabled != 0); c.speed.store(c.settings.speed);
+    c.noClip.store(c.settings.noClip != 0);
     if (!c.config.Queue(Json(c.settings)))
         LogOnce(c, 64, "log.save", "Free Flight: settings could not be queued for saving.");
 }
@@ -326,8 +329,10 @@ void CABBIRD_CALL Update(void* raw, double) noexcept {
             return;
         }
         CabbirdUnityPlayerMotionRequestV1 request{sizeof(request)};
-        request.mode = CABBIRD_UNITY_PLAYER_MOTION_V1_OVERRIDE_VELOCITY;
-        request.flags = CABBIRD_UNITY_PLAYER_MOTION_V1_FREE_GROUND;
+        const bool noClip = c.noClip.load();
+        request.mode = noClip ? CABBIRD_UNITY_PLAYER_MOTION_V1_NO_CLIP_VELOCITY
+                             : CABBIRD_UNITY_PLAYER_MOTION_V1_OVERRIDE_VELOCITY;
+        request.flags = noClip ? 0 : CABBIRD_UNITY_PLAYER_MOTION_V1_FREE_GROUND;
         request.entity_id = player.entity_id;
         request.velocity[0] = work.velocity.x; request.velocity[1] = work.velocity.y; request.velocity[2] = work.velocity.z;
         const auto status = c.motionLease.id ? c.motion->update(c.motion->user, c.motionLease, &request)
@@ -379,13 +384,14 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** result) n
         if (!Succeeded(status)) return status;
         try {
             if (const auto saved = c->config.Read()) {
-                // Existing schema-2 settings predate the hotkey field.
+                // Older schema-2 settings may omit hotkey and noClip.
                 const Settings settings{saved->at("enabled").get<int>(), saved->at("speed").get<float>(),
-                    saved->value("hotkey", Settings{}.hotkey)};
+                    saved->value("hotkey", Settings{}.hotkey), saved->value("noClip", Settings{}.noClip)};
                 if (Valid(settings)) c->settings = settings;
             }
         } catch (...) { LogOnce(*c, 32, "log.settings", "Free Flight: saved settings are invalid; defaults retained."); }
         c->enabled.store(c->settings.enabled != 0); c->speed.store(c->settings.speed);
+        c->noClip.store(c->settings.noClip != 0);
         const auto cleanup = c->lifecycle->register_stop_cleanup(c->lifecycle->user, Cleanup, c.get(), &c->cleanup);
         if (!Succeeded(cleanup)) return cleanup;
         *result = c.release(); return Ok();
@@ -443,6 +449,7 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
         if (!visible) { c.capturingHotkey = false; return; }
         const auto before = c.settings;
         c.ui->checkbox(c.ui->user, StringView(c.text.Text("settings.enabled", "Enabled")), &c.settings.enabled);
+        c.ui->checkbox(c.ui->user, StringView(c.text.Text("settings.no-clip", "No clip")), &c.settings.noClip);
         c.ui->slider_float(c.ui->user, StringView(c.text.Text("settings.speed", "Flight speed (m/s)")), &c.settings.speed, 1, 200);
         DrawHotkey(c);
         if (c.settings != before && Valid(c.settings)) SaveSettings(c);

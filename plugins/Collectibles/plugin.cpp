@@ -13,6 +13,7 @@
 #include <memory>
 #include <random>
 #include <set>
+#include <span>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -911,8 +912,9 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
                 cell(c.text.Text("table.result", "Route result"));
                 cell(c.text.Text("table.source", "Source"));
                 cell(c.text.Text("table.action", "Action"));
-                static const ResultPage emptyPage;
-                const auto& rows = results->pages[page] ? *results->pages[page] : emptyPage;
+                const std::span<const Target> rows = results->pages[page]
+                    ? std::span<const Target>(*results->pages[page])
+                    : std::span<const Target>{};
                 for (const auto& target : rows) {
                     c.ui->table_next_row(c.ui->user);
                     cell(CategoryText(c, target)); cell(NameText(c, target));

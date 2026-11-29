@@ -1,0 +1,13 @@
+{
+  "$schema": "https://cabbird.dev/schemas/plugin-profile.schema.json",
+  "schemaVersion": 1,
+  "game": "ap",
+  "module": "GameAssembly.dll",
+  "section": "il2cpp",
+  "contract": "player-teleport-tracked-target-v1",
+  "layout": {
+    "storeDictionaryEntryStride": 24,
+    "storeDictionaryValueOffset": 16
+  },
+  "symbols": []
+}

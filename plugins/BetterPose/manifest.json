@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "id": "cabbird.better-pose",
-  "name": "BetterPose",
-  "description": "Visual 3D skeleton pose editor and MMD motion player for Unity characters: on-screen joint gizmos, direct bone dragging with 2-bone IK and anatomical limits, orbit camera, symmetry mirroring, undo/redo, JSON pose import/export, and MMD VMD/VPD motion, facial BlendShape, and camera track playback.",
+  "name": "Better Pose",
+  "description": "Adjusts character animation rate and pause state, applies joint poses and body offsets, and plays MMD motion, expression, camera, and music tracks.",
   "author": "Cabbird",
   "license": "AGPL-3.0-only",
   "version": "1.0.0",
