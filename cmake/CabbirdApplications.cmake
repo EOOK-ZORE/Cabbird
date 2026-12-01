@@ -64,6 +64,7 @@ endif()
 
 add_executable(cabbird_launcher WIN32
     apps/launcher/main.cpp
+    apps/launcher/CabbirdLauncher.manifest
     src/launcher/release_update.cpp
     apps/launcher/desktop_surface.hpp
     "${CABBIRD_LAUNCHER_RESOURCES_RC}"
@@ -94,7 +95,7 @@ target_link_libraries(cabbird_launcher PRIVATE
 )
 
 target_link_options(cabbird_launcher PRIVATE
-    "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'")
+    /MANIFESTUAC:NO)
 cabbird_add_runtime_resources(cabbird_runtime_resources "$<TARGET_FILE_DIR:cabbird_launcher>")
 add_dependencies(cabbird_launcher cabbird_runtime_resources)
 

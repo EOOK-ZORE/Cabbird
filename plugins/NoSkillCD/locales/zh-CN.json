@@ -3,6 +3,11 @@
   "locale": "zh-CN",
   "messages": {
     "window.title": "技能无冷却",
-    "plugin.description": "通过宿主插件开关，清除当前角色与奇波的技能冷却与充能。"
+    "plugin.description": "通过宿主插件开关，清除当前角色与奇波的技能冷却与充能",
+    "log.api_missing": "技能无冷却：IL2CPP 元数据接口不可用",
+    "log.method_missing": "技能无冷却：未找到冷却重置方法",
+    "log.ready": "技能无冷却：元数据已就绪",
+    "log.filled": "技能无冷却：已补充 {0} 个实体，已清除 {1} 个实体的冷却",
+    "log.runtime_failed": "技能无冷却：运行时访问失败（{0}）"
   }
 }

@@ -6,8 +6,6 @@
 
 **稳定、灵活、开放的《蓝色星原: 旅谣》插件平台**
 
-<a href="https://discord.gg/tfeh8QQ9Vy"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Cabbird Discord" /></a>
-
 <p align="center">
   <a href="docs/user-guide/README.md">用户文档</a> ·
   <a href="docs/developer-guide/README.md">开发者文档</a> ·
@@ -27,6 +25,22 @@
 
 ---
 
+> [!IMPORTANT]
+> **项目归档公告 / Project Archived**
+>
+> 本项目即日起正式停止开发与维护，仓库已转为只读归档状态。
+>
+> 本项目最初仅出于个人对底层架构、插件机制及软件工程的技术学习与研究目的而创建，全程开源且未涉及任何商业化或盈利行为。出于对相关软件版权方、运营方及用户协议的尊重，同时也为了避免项目被误用或用于违反第三方服务条款的场景，作者决定即日起终止一切后续开发与版本分发。
+>
+> 请勿将本仓库的历史代码用于任何商业用途，或用于违反相关软件用户协议及法律法规的场景。感谢此前所有关注与交流技术实现的开发者。
+
+> [!IMPORTANT]
+> **Notice:** This repository has been permanently archived and is no longer actively maintained.
+>
+> This project was created solely for personal technical research and educational purposes regarding software architecture and plugin systems, with no commercial intent. Out of respect for the intellectual property and Terms of Service of relevant rights holders, all development and binary distributions have been discontinued effective immediately.
+>
+> Please do not use any historical code in this repository for commercial purposes or in any manner that violates applicable laws or third-party Terms of Service. Thank you for your understanding.
+
 ## ⚠️ 免责声明
 
 > [!NOTE]
@@ -42,7 +56,7 @@
 
 - 🚀 **启动与附加**：启动器通过官方启动器启动游戏后自动附加，进程状态自动刷新。
 - 🪟 **游戏内管理界面**：按 `Insert` 管理插件、诊断与设置，按 `Delete` 隐藏或恢复全部界面；支持中英文、配色与自定义背景，默认使用 Paper。
-- 🔌 **实用内建插件**：坐标、实体透视、传送、移动速度、剧情工具、自由飞行、姿态编辑与相机工具等功能按需启用，设置自动保存。
+- 🔌 **实用内建插件**：坐标、实体透视、传送、移动速度、帧率与全局速度调整、剧情工具、自由飞行、姿态编辑与相机工具等功能按需启用，设置自动保存。
 - 🌐 **第三方插件管理**：添加可信插件源，在游戏内浏览、安装和更新插件，支持停用与热重载。
 - 🧩 **开放插件框架**：提供面向 Unity / IL2CPP 的纯 C ABI v1 SDK，插件无需依赖宿主源码，并可使用网页 API 与 WebSocket 服务。
 - 🔍 **诊断与开发工具**：查看模块、内存与插件性能，使用 `cabbird-cli` 进行命令行诊断，使用 `cabbird-plugin` 校验和打包插件。
@@ -61,9 +75,12 @@
 | **自定义 UID** | 自定义客户端界面上显示的 UID |
 | **倍攻** | 重放当前受控玩家发起的伤害 |
 | **移动速度** | 调整角色与坐骑的移动速度 |
+| **全局速度** | 缩放全局时间速度 |
+| **帧率解锁** | 解锁帧率上限并关闭垂直同步 |
 | **剧情工具** | 剧情跳过、自动播放与播放速度调整 |
 | **自由飞行** | 按镜头方向移动，自由升降与悬停 |
 | **无敌模式** | 通过管理页开关应用游戏原生无敌效果，无独立窗口 |
+| **必定暴击** | 调整受控玩家伤害的暴击随机值 |
 | **反虚化** | 镜头贴近或掠过角色时保持模型可见，不再淡出 |
 | **收集物** | 扫描当前大地图目标，逐个传送并执行原生收集交互 |
 | **自动解谜** | 调用原生方法处理解谜触发器、火坛、转盘、兜底、推箱子与拼图，可开启附近修理确认 |

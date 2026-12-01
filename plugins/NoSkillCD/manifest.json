@@ -17,8 +17,9 @@
   "loadPhase": "game-ready",
   "services": [
     { "id": "cabbird.core", "minVersion": 1 },
+    { "id": "cabbird.localization", "minVersion": 1 },
     { "id": "cabbird.unity.il2cpp", "minVersion": 1 },
     { "id": "cabbird.unity.entities", "minVersion": 1 }
   ],
-  "capabilities": ["memory-read", "unity-il2cpp", "unity-entities"]
+  "capabilities": ["ui", "unity-il2cpp", "unity-entities"]
 }

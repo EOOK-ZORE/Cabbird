@@ -62,7 +62,7 @@ public:
      * `embedded_bridge.cpp`'s `if (adapter != nullptr)` guard could never open -- which is how
      * the host came to render 42,520 frames while delivering zero game ticks.  It is gone with
      * the upstream profile layer it consumed: a Unity build binds methods through
-     * `profiles/unity-build-profiles.json`, not through byte-pattern symbols plus a
+     * `profiles/<cn|global>/unity-build-profiles.json`, not through byte-pattern symbols plus a
      * ProcessEvent funnel, and a declared-but-undefined seam is not a plan.
      *
      * `ResolutionHow()`/`BuildId()` report what the frame clock actually did; an unknown build

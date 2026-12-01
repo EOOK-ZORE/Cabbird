@@ -9,14 +9,18 @@
 | IL2CPP Dump | `cabbird.unity-dump` | 按需导出 IL2CPP 类型资料与明文 metadata |
 | Player Coordinates | `cabbird.player-coords` | 读取玩家坐标、持续或手动刷新 |
 | 状态条（Status Bar） | `cabbird.status-bar` | 玻璃状态条、帧率与 1% Low、时间及 CPU/GPU/内存指标 |
+| 帧率解锁（FPS Unlock） | `cabbird.fps-unlock` | 解锁帧率上限并关闭垂直同步 |
 | Player Teleport | `cabbird.player-teleport` | 移动当前受控玩家或列表中的其他角色 |
 | FakeUID | `cabbird.fake-uid` | 替换本地 UID 水印文本 |
 | Damage Multiplier（倍攻） | `cabbird.damage-replay` | 重放当前受控玩家发起的伤害 |
 | Entity Teleport | `cabbird.entity-teleport` | 筛选实体、指定坐标或带到玩家身边 |
 | Move Speed | `cabbird.move-speed` | 角色及坐骑移动倍率、飞行坐骑升降倍率 |
+| 全局速度（Global Speed） | `cabbird.global-speed` | 缩放全局时间速度 |
 | Story Tools | `cabbird.story-tools` | 剧情跳过、自动播放与播放速度 |
 | Free Flight | `cabbird.free-flight` | 镜头方向自由移动、升降与悬停 |
 | God Mode | `cabbird.god-mode` | 当前受控英雄的游戏原生无敌效果 |
+| 必定暴击（Always Crit） | `cabbird.always-crit` | 调整受控玩家伤害的暴击随机值 |
+| 特殊奇波标记（Special Kibo Markers） | `cabbird.special-kibo-markers` | 无视距离同时显示多个特殊奇波的原生引导图标 |
 | Collectibles | `cabbird.collectibles` | 扫描当前大地图，逐个传送并交互收集 |
 | Auto Puzzle | `cabbird.auto-puzzle` | 原生解谜完成流程与可选的附近修理确认 |
 | Auto Loot | `cabbird.auto-loot` | 按距离与 Action 白名单执行附近原生交互 |
@@ -35,11 +39,14 @@
 | IL2CPP Dump | `config-unity-dump-settings.json` |
 | Player Coordinates | `config-player-coordinates-settings.json` |
 | 状态条（Status Bar） | `config-status-bar-settings.json` |
+| 帧率解锁（FPS Unlock） | `config-fps-unlock-settings.json` |
 | Player Teleport | `config-player-teleport-settings.json` |
 | FakeUID | `config-fake-uid-settings-v1.json` |
 | Damage Multiplier（倍攻） | `config-damage-replay-settings.json` |
 | Entity Teleport | `config-entity-teleport-settings.json` |
 | Move Speed | `config-movement-settings.json` |
+| 全局速度（Global Speed） | `config-global-speed-settings.json` |
+| 必定暴击（Always Crit） | `config-always-crit-settings.json` |
 | Story Tools | `config-settings.json` |
 | Free Flight | `config-free-flight-settings.json` |
 | Collectibles | `config-settings.json` |
@@ -52,10 +59,17 @@
 旧格式不自动迁移；与当前配置格式不符时使用默认值，修改后按新格式保存。
 例如 Move Speed 的完整路径为
 `Cabbird/config/plugins/cabbird.move-speed/config-movement-settings.json`。
-Player Coordinates、Story Tools、FakeUID、IL2CPP Dump、Move Speed、Free Flight、Collectibles、Auto Puzzle、Auto Loot、BetterPose 和 Camera Tools 使用宿主管理的窗口，其位置、尺寸与开合状态另存于
+Player Coordinates、Story Tools、FakeUID、IL2CPP Dump、Move Speed、Free Flight、Collectibles、Auto Puzzle、Auto Loot、BetterPose、Camera Tools、帧率解锁（FPS Unlock）、全局速度（Global Speed）和必定暴击（Always Crit）使用宿主管理的窗口，其位置、尺寸与开合状态另存于
 `Cabbird/state/ui-window-state.json`。
 当前实体、列表选择、运行计数和排队中的游戏操作不保存，也不会在下次加载时重复执行。
 插件窗口只展示功能控件与业务数据。诊断说明和运行统计不显示在窗口底部；实际失败按事件或状态变化写入日志，正常等待和持续运行不刷日志。
+
+## Special Kibo Markers
+
+在插件管理器中启用后，当前世界已收到刷新信息的特殊奇波同时显示原生引导图标与距离，
+远处目标可使用游戏已有的刷新坐标，不要求对应实体已加载。近处目标也保留同款引导图标。
+捕获、刷新信息移除和场景切换由游戏原有流程更新，停用时恢复原生距离范围。
+此插件没有独立窗口或额外设置，加载开关由宿主保存。
 
 ## Entity Overlay
 
@@ -102,6 +116,21 @@ GPU 频率、温度和功耗沿用 NVIDIA NVML，其他显卡的这些项目显�
 
 保存项：六个屏幕位置、间距和各显示项开关。关闭设置窗口后状态条继续显示，从插件管理器重新打开设置；停用插件会停止状态条与硬件采样。
 设置保留 Anomaly 的 `key=value` 编解码，通过宿主配置服务保存为 JSON 字符串，编辑后由 Worker 落盘，停止时补存。
+
+## 帧率解锁（FPS Unlock）
+
+通过 `Application.targetFrameRate` 与 `QualitySettings.vSyncCount` 控制帧率上限：启用后写入目标帧率并关闭垂直同步，
+每半秒重写一次，因为游戏在切换分辨率或场景时会改回原值。目标帧率 0 表示不限帧（写入 -1），范围 0–1000，默认 240。
+
+首次应用时先读出游戏原有的目标帧率与垂直同步设置，两者都读成功后才会写入；取消启用、点“重置为正常”或停止插件时写回原值。
+恢复失败会在下一帧重试，不会因为一次失败就留在解锁状态。保存项：启用状态与目标帧率；窗口状态由宿主保存。
+
+## 全局速度（Global Speed）
+
+通过 `UnityEngine.Time.timeScale` 设置全局时间倍率，范围 0.1–20，默认 2，影响动画、移动、技能和界面计时。
+启用或调整倍率时应用设置，游戏暂停时等恢复运行再应用。游戏之后改写时间比例时，插件让出控制。
+取消启用、重置或停止插件时，只有当前时间比例仍由插件控制，才恢复应用前的值。恢复失败逐帧重试。
+需要只改移动而不改全局时间时使用 Move Speed，两者不互相替代。保存项：启用状态与倍率。
 
 ## Player Teleport
 
@@ -201,6 +230,16 @@ GPU 频率、温度和功耗沿用 NVIDIA NVML，其他显卡的这些项目显�
 角色或场景尚未就绪时自动等待；角色切换后重新绑定。
 停用时只移除本插件添加的效果，保留游戏已经拥有的同类效果。
 
+## 必定暴击（Always Crit）
+
+在游戏自身的 `DamageElementBase.CreateCriticalRandom` 返回后，把该伤害元素的暴击随机值改写为 0。
+功能针对已有暴击率的伤害，原调用照常执行，暴击率、伤害公式与元素判定仍由游戏处理。
+
+只对当前受控玩家的伤害生效：伤害元素的攻击者或来源不是受控角色时保持游戏原本的随机值，
+怪物与 Boss 的暴击率不受影响。方法按完整类型与签名在运行时元数据中解析，暴击随机值、攻击者与来源字段在安装钩子前
+用 `cabbird.unity.metadata` 逐项校验偏移与尺寸，字段偏移来自随包 `profile/cn`、`profile/global`、`profile/jp`；
+元数据与 Profile 不匹配或 Profile 缺失时停止功能并写入日志。保存项：启用状态。
+
 ## 反虚化（No Camera Fade）
 
 镜头贴近角色或从角色身旁掠过时，游戏会把模型淡出甚至完全隐藏，用于近距离镜头避免遮挡观感。代价是视角切换时角色会突然半透明。
@@ -274,9 +313,9 @@ GPU 频率、温度和功耗沿用 NVIDIA NVML，其他显卡的这些项目显�
 
 ## 相机工具（Camera Tools）
 
-调整主相机的额外视距（0–100 m）与视角 FOV（0 为游戏默认，否则 15–170°），并支持一键恢复游戏默认。在 `UniversalRenderPipeline.Render` 渲染前应用偏移与 FOV，渲染返回后立即还原原值，避免破坏 Cinemachine 状态或游戏动态 FOV。
+调整主相机的额外视距（0–100 m）与视角 FOV（0 为游戏默认，否则 15–170°），并支持一键恢复游戏默认。在主相机渲染前应用偏移与 FOV，渲染返回后立即还原原值，避免破坏 Cinemachine 状态或游戏动态 FOV。
 
-自由相机默认关闭，默认按 `F7` 切换（点击窗口中的激活键按钮可改绑，`Backspace` 清除、`Esc` 取消）。启用后以 `W/A/S/D` 沿相机朝向移动、`Space` 上升、`Shift` 下降、按住 `Ctrl` 4 倍加速，移动速度范围 1–200 m/s（默认 10 m/s）；期间通过共享移动服务与输入回调 Hook 抑制角色跟随移动。开启“场景跟随相机加载”时会随自由相机位置刷新原生 AOI 区域，关闭或停止时切回玩家位置。仅在开发者模式下显示“传送到相机位置”按钮及可改绑快捷键（默认 `1`），调用玩家传送服务执行并复测结果。
+自由相机默认关闭，默认按 `F7` 切换（点击窗口中的激活键按钮可改绑，`Backspace` 清除、`Esc` 取消）。启用后以 `W/A/S/D` 沿相机朝向移动、`Space` 上升、`Shift` 下降、按住 `Ctrl` 4 倍加速，移动速度范围 1–200 m/s（默认 10 m/s）；期间通过共享移动服务与输入回调 Hook 抑制角色跟随移动。开启“场景跟随相机加载”时，原生 AOI 区域和地形、建筑等场景加载器跟随自由相机位置；关闭或停止时恢复玩家周围的加载。仅在开发者模式下显示“传送到相机位置”按钮及可改绑快捷键（默认 `1`），调用玩家传送服务执行并复测结果。
 
 保存项：额外视距、视角 FOV、自由相机开关、场景跟随加载、移动速度、激活键与传送快捷键。
 

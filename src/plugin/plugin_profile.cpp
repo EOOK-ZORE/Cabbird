@@ -54,7 +54,8 @@ PluginProfileResult ParsePluginProfile(const std::string_view text) {
 }
 
 PluginProfileResult LoadPluginProfile(
-    const std::filesystem::path& package_directory, const std::string_view relative_path) {
+    const std::filesystem::path& package_directory, const std::string_view relative_path,
+    const std::string_view variant) {
     if (relative_path.empty() || relative_path.size() > 512 ||
         !relative_path.ends_with(".json") || relative_path.find('\0') != std::string_view::npos)
         return {CABBIRD_STATUS_V1_INVALID_ARGUMENT, "profile requires a relative JSON filename", {}};
@@ -69,7 +70,14 @@ PluginProfileResult LoadPluginProfile(
     // Use the package as the trusted root so profile/ itself cannot be a reparse point.
     // ReliableStorage rejects rooted paths, parent traversal and reparse components.
     ReliableStorage storage(package_directory.wstring());
-    const auto read = storage.Read(L"profile/" + wide, kMaximumPluginProfileBytes);
+    auto read = storage.Read(L"profile/" + (relative_path == "compatibility.profile.json" && !variant.empty()
+        ? std::wstring(variant.begin(), variant.end()) + L"/" : std::wstring{}) + wide,
+        kMaximumPluginProfileBytes);
+    // Existing SDK consumers may still ship a client-independent canonical file.
+    // Never fall back after a variant was found but unreadable or invalid.
+    if (!variant.empty() && relative_path == "compatibility.profile.json" && !read &&
+        (read.result.win32_error == ERROR_FILE_NOT_FOUND || read.result.win32_error == ERROR_PATH_NOT_FOUND))
+        read = storage.Read(L"profile/" + wide, kMaximumPluginProfileBytes);
     if (!read) {
         const auto code = read.result.win32_error == ERROR_FILE_NOT_FOUND ||
             read.result.win32_error == ERROR_PATH_NOT_FOUND ? CABBIRD_STATUS_V1_NOT_FOUND :

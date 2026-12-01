@@ -22,6 +22,7 @@ struct PluginProfileResult final {
 
 [[nodiscard]] PluginProfileResult ParsePluginProfile(std::string_view text);
 [[nodiscard]] PluginProfileResult LoadPluginProfile(
-    const std::filesystem::path& package_directory, std::string_view relative_path);
+    const std::filesystem::path& package_directory, std::string_view relative_path,
+    std::string_view variant = {});
 
 }  // namespace cabbird

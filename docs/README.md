@@ -47,7 +47,7 @@ Cabbird 的文档分三套，按你的角色选择入口。
 | 构建入口与预设 | [`build.cmd`](../build.cmd)、[`CMakePresets.json`](../CMakePresets.json)、[`CMakeLists.txt`](../CMakeLists.txt) |
 | 宿主配置 | [`config/cabbird.ini`](../config/cabbird.ini) |
 | 运行时开关 | [`assets/cabbird_overlay.ini`](../assets/cabbird_overlay.ini) |
-| 目标游戏 build 描述 | [`profiles/unity-build-profiles.json`](../profiles/unity-build-profiles.json) |
+| 目标游戏 build 描述 | [CN](../profiles/cn/unity-build-profiles.json) / [Global](../profiles/global/unity-build-profiles.json) / [Japan](../profiles/jp/unity-build-profiles.json) |
 | 界面文案 | `locales/host/`、各插件目录下的 `locales/` |
 
 ## 维护规则

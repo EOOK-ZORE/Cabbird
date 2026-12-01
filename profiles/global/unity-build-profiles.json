@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "profiles": [
+    {
+      "id": "ap-global-1.0",
+      "game": "AzurPromilia",
+      "gameAssembly": "GameAssembly.dll",
+      "notes": "International/TC 1.0 full live dump supplied 2026-11-29: 175 images, 52688 classes, metadata v31, zero contained faults. All method identities and entry bytes checked against the supplied GameAssembly-1.0-global.dll. Client selection uses verified frame-entry bytes.",
+      "methods": {
+        "unity.playerloop.dispatch": {
+          "type": "Runtime.Extension.UPlayerLoop",
+          "method": "Dispatch",
+          "signature": "System.Void Dispatch()",
+          "returnType": "System.Void",
+          "parameterTypes": [],
+          "static": true,
+          "rva": "0x69132f0",
+          "prologue": "48895C2408574881EC900000000F29B42480000000803D33",
+          "description": "International method shape from the full runtime dump; RVA and native entry verified against the supplied PE image"
+        },
+        "unity.transform.get_position": {
+          "type": "UnityEngine.Transform",
+          "method": "get_position",
+          "signature": "UnityEngine.Vector3 get_position()",
+          "returnType": "UnityEngine.Vector3",
+          "parameterTypes": [],
+          "static": false,
+          "rva": "0xd06dac0",
+          "prologue": "48895C2408574883EC2033C0488BFA488901488BD9894108",
+          "description": "International method shape from the full runtime dump; RVA and native entry verified against the supplied PE image"
+        },
+        "azur.player.motion.move": {
+          "type": "Lens.Gameplay.Modules.BigWorld.CharacterMovement.CharacterMovement",
+          "method": "Move",
+          "signature": "UnityEngine.CollisionFlags Move(UnityEngine.Vector3, System.Single)",
+          "returnType": "UnityEngine.CollisionFlags",
+          "parameterTypes": [
+            "UnityEngine.Vector3",
+            "System.Single"
+          ],
+          "static": false,
+          "rva": "0x23a3610",
+          "prologue": "48895C2418564883EC60803DF02B210F00488BF20F29742450488BD90F28F275",
+          "description": "International method shape from the full runtime dump; RVA and native entry verified against the supplied PE image"
+        },
+        "azur.player.motion.set_ground": {
+          "type": "Lens.Gameplay.Modules.BigWorld.CharacterMovement.CharacterMovement",
+          "method": "set_constrainToGround",
+          "signature": "System.Void set_constrainToGround(System.Boolean)",
+          "returnType": "System.Void",
+          "parameterTypes": [
+            "System.Boolean"
+          ],
+          "static": false,
+          "rva": "0x23bd300",
+          "prologue": "48895C2408574883EC20803D4F8E1F0F000FB6DA488BF97513488D0D98E8AF0E",
+          "description": "International method shape from the full runtime dump; RVA and native entry verified against the supplied PE image"
+        },
+        "azur.player.position.live_tick": {
+          "type": "Azur.Gameplay.PlayerModule.MyPlayerPositionComponent",
+          "method": "OnMyPlayerLiveTick",
+          "signature": "System.Void OnMyPlayerLiveTick(System.Single)",
+          "returnType": "System.Void",
+          "parameterTypes": [
+            "System.Single"
+          ],
+          "static": false,
+          "rva": "0x4598880",
+          "prologue": "405556488D6C24B14881EC98000000803DF0C9030D00488BF10F29B424800000",
+          "description": "International method shape from the full runtime dump; RVA and native entry verified against the supplied PE image"
+        }
+      }
+    }
+  ]
+}

@@ -80,6 +80,11 @@ cabbird_add_plugin(NoCameraFade
     PACKAGE_NAME NoCameraFade)
 target_compile_options(NoCameraFade PRIVATE /utf-8)
 
+cabbird_add_plugin(SpecialKiboMarkers
+    SOURCES plugins/SpecialKiboMarkers/plugin.cpp
+    MANIFEST plugins/SpecialKiboMarkers/manifest.json
+    PACKAGE_NAME SpecialKiboMarkers)
+
 cabbird_add_plugin(Collectibles
     SOURCES plugins/Collectibles/plugin.cpp
     MANIFEST plugins/Collectibles/manifest.json
@@ -119,6 +124,24 @@ cabbird_add_plugin(AutoLoot
     MANIFEST plugins/AutoLoot/manifest.json
     PACKAGE_NAME AutoLoot)
 target_link_libraries(AutoLoot PRIVATE nlohmann_json::nlohmann_json)
+
+cabbird_add_plugin(FpsUnlock
+    SOURCES plugins/FpsUnlock/plugin.cpp
+    MANIFEST plugins/FpsUnlock/manifest.json
+    PACKAGE_NAME FpsUnlock)
+target_link_libraries(FpsUnlock PRIVATE nlohmann_json::nlohmann_json)
+
+cabbird_add_plugin(GlobalSpeed
+    SOURCES plugins/GlobalSpeed/plugin.cpp
+    MANIFEST plugins/GlobalSpeed/manifest.json
+    PACKAGE_NAME GlobalSpeed)
+target_link_libraries(GlobalSpeed PRIVATE nlohmann_json::nlohmann_json)
+
+cabbird_add_plugin(AlwaysCrit
+    SOURCES plugins/AlwaysCrit/plugin.cpp
+    MANIFEST plugins/AlwaysCrit/manifest.json
+    PACKAGE_NAME AlwaysCrit)
+target_link_libraries(AlwaysCrit PRIVATE nlohmann_json::nlohmann_json)
 
 endif()
 

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "id": "cabbird.special-kibo-markers",
+  "name": "Special Kibo Markers",
+  "author": "Cabbird",
+  "license": "AGPL-3.0-only",
+  "version": "1.0.0",
+  "description": "Shows native special Kibo guide icons at any distance, with multiple targets visible together.",
+  "entry": "plugin.dll",
+  "api": {"major": 1, "minMinor": 0, "maxMinor": 0},
+  "games": ["ap"],
+  "builds": ["ap-*"],
+  "loadPhase": "game-ready",
+  "services": [
+    {"id": "cabbird.core", "minVersion": 1},
+    {"id": "cabbird.unity.il2cpp", "minVersion": 1},
+    {"id": "cabbird.unity.metadata", "minVersion": 1},
+    {"id": "cabbird.game-lifecycle", "minVersion": 1},
+    {"id": "cabbird.localization", "minVersion": 1}
+  ],
+  "capabilities": ["ui", "memory-read", "memory-write", "unity-il2cpp", "unity-metadata"]
+}

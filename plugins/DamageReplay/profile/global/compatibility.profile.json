@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "game": "ap",
+  "module": "GameAssembly.dll",
+  "section": ".text",
+  "contract": "damage-replay-v4",
+  "layout": {
+    "sourcePlayerEntityIdOffset": 84,
+    "sourceEntityIdOffset": 80,
+    "attackerEntityIdOffset": 72,
+    "elementFreeOffset": 272,
+    "elementUniqueIdOffset": 176,
+    "elementVersionOffset": 552,
+    "receiverEntityIdOffset": 32,
+    "receiverVersionOffset": 124,
+    "controlledEntityIdOffset": 304,
+    "controlledPlayerIdOffset": 300,
+    "controlledObjectIndexOffset": 576,
+    "controlledVersionOffset": 580,
+    "objectClassOffset": 0,
+    "elementPoolIndexOffset": 548,
+    "collisionInfoOffset": 728,
+    "criticalRandomOffset": 724,
+    "attackerCacheEnabledOffset": 640,
+    "attackerPositionOffset": 644,
+    "attackerForwardOffset": 656,
+    "performanceCollisionsOffset": 704,
+    "collisionInfoSize": 48
+  },
+  "symbols": [
+    {
+      "name": "damageEntry",
+      "candidates": [
+        {
+          "entry": "48 8B C4 4C 89 40 18 48 89 50 10 48 89 48 08 53 56 57 41 54 41 55 41 56 41 57 48 81 EC 90 00 00 00 0F 29 70 B8 48",
+          "values": {
+            "rva": 26389648
+          }
+        }
+      ]
+    },
+    {
+      "name": "rent",
+      "candidates": [
+        {
+          "entry": "48 89 54 24 10 57 48 83 EC 40 80 3D 48 53 DC 0A 00 48 8B F9 75 43 48 8D 0D 4B 67 7C 0A E8 5E 37",
+          "values": {
+            "rva": 109232880
+          }
+        }
+      ]
+    },
+    {
+      "name": "free",
+      "candidates": [
+        {
+          "entry": "48 89 54 24 10 53 48 83 EC 20 80 3D 99 5D DC 0A 00 48 8B D9 75 43 48 8D 0D E3 6B 7C 0A E8 AE 41",
+          "values": {
+            "rva": 109230240
+          }
+        }
+      ]
+    },
+    {
+      "name": "copy",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D 46 A0 C7 0F 00 48 8B FA 48 8B D9 75 13 48 8D 0D 38 64 84 0F",
+          "values": {
+            "rva": 26432736
+          }
+        }
+      ]
+    },
+    {
+      "name": "collision",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 08 57 48 83 EC 50 80 3D 6C B2 C3 0F 00 48 8B DA 48 8B F9 75 13 48 8D 0D 38 61 53 0F",
+          "values": {
+            "rva": 26690784
+          }
+        }
+      ]
+    },
+    {
+      "name": "critical",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D 29 A9 C3 0F 00 8B DA 48 8B F9 75 13 48 8D 0D E1 A7 53 0F E8",
+          "values": {
+            "rva": 26693136
+          }
+        }
+      ]
+    },
+    {
+      "name": "cache",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 40 80 3D 66 8C C3 0F 00 49 8B F8 48 8B F2 48 8B D9 75",
+          "values": {
+            "rva": 26700480
+          }
+        }
+      ]
+    },
+    {
+      "name": "performance",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D 3A 8B C3 0F 00 48 8B DA 48 8B F9 75 13 48 8D 0D 80 D3 52 0F",
+          "values": {
+            "rva": 26700784
+          }
+        }
+      ]
+    }
+  ]
+}

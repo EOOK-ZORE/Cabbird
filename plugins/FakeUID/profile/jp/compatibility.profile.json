@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "game": "ap",
+  "module": "GameAssembly.dll",
+  "section": "il2cpp",
+  "contract": "watermark-uid-v1",
+  "layout": {},
+  "symbols": [
+    {
+      "name": "refreshUidText",
+      "candidates": [
+        {
+          "entry": "48 89 54 24 10 53 48 83 EC 30 80 3D 5C 1D 1F 0E 00 48 8B D9 75 4F 48 8D",
+          "values": {
+            "rva": 56575168
+          }
+        }
+      ]
+    },
+    {
+      "name": "displayPlayerId",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 54 9E 22 0D 00 48 8B D9 75 13 48 8D 0D 0F BA A4",
+          "values": {
+            "rva": 73198000
+          }
+        }
+      ]
+    },
+    {
+      "name": "watermarkToPlayerId",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 54 9E 22 0D 00 48 8B D9 75 13 48 8D 0D 0F BA A4",
+          "values": {
+            "rva": 56575168
+          },
+          "callOffset": 201
+        }
+      ]
+    }
+  ]
+}

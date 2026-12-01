@@ -13,14 +13,18 @@
 
 #include "cabbird/sdk/cabbird_sdk.h"
 #include "cabbird/sdk/cpp.hpp"
+#include "cabbird/sdk/il2cpp.hpp"
+#include "cabbird/sdk/localization.hpp"
 
+#include <algorithm>
 #include <atomic>
-#include <cstdarg>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <new>
+#include <span>
+#include <string>
+#include <string_view>
 
 namespace {
 
@@ -32,7 +36,7 @@ using cabbird::sdk::Ok;
 //   SkillProperty.get_skills()                        argc=0           dump.cs:271695
 //   Skill.get_coolDown()                              argc=0           dump.cs:271241
 //   CoolDown.set_currentChargeCount(Int32)            argc=1           dump.cs:271024
-//   CoolDown.chargeMaxCount (field @ 0x14)                              dump.cs:270999
+//   CoolDown.chargeMaxCount (field)                                    dump.cs:270999
 constexpr const char* kNs = "Lens.Gameplay.Modules.BigWorld";
 constexpr const char* kClsSkillCDManager = "SkillCDManager";
 constexpr const char* kClsSkillProperty  = "SkillProperty";
@@ -48,17 +52,14 @@ constexpr const char* kMGetAliveProperty = "get_aliveProperty";
 constexpr const char* kMGetMaxSp         = "get_maxSp";
 constexpr const char* kMSetSp            = "SetSp"; // (MyFloat, Boolean)
 
-// Standard IL2CPP List<T> (class) and T[] array layout.
-constexpr uintptr_t kListItems = 0x10; // T[] _items
-constexpr uintptr_t kListSize  = 0x18; // int  _size (4 bytes)
-constexpr uintptr_t kArrayData = 0x20; // array elements begin here (8-byte pointers)
-
 // Never trust a pointer: only dereference values in a sane user-mode range.
 inline bool ptr_ok(uintptr_t p) {
     return p > 0x10000 && p < 0x00007FFFFFFFFFFFull;
 }
 
 struct Ctx {
+    explicit Ctx(const CabbirdHostApiV1* host) : text(host) {}
+    cabbird::sdk::Localizer text;
     const CabbirdCoreServiceV1* core = nullptr;
     const CabbirdIl2CppServiceV1* il2cpp = nullptr;
     const CabbirdUnityEntitiesServiceV1* entities = nullptr;
@@ -86,26 +87,12 @@ struct Ctx {
     bool logged_entities = false;
 };
 
-void logv(const CabbirdCoreServiceV1* core, uint32_t level, const char* fmt, ...) {
-    if (!core || !core->log) return;
-    char buf[256];
-    va_list ap;
-    va_start(ap, fmt);
-    std::vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    core->log(core->user, level, StringView(buf));
-}
-
-bool rd_u64(const CabbirdCoreServiceV1* core, uintptr_t addr, uint64_t* out) {
-    if (!core || !core->read_memory || !out) return false;
-    CabbirdMutableByteSpanV1 dst{reinterpret_cast<uint8_t*>(out), 8};
-    return core->read_memory(core->user, addr, dst).code == CABBIRD_STATUS_V1_OK;
-}
-
-bool rd_u32(const CabbirdCoreServiceV1* core, uintptr_t addr, uint32_t* out) {
-    if (!core || !core->read_memory || !out) return false;
-    CabbirdMutableByteSpanV1 dst{reinterpret_cast<uint8_t*>(out), 4};
-    return core->read_memory(core->user, addr, dst).code == CABBIRD_STATUS_V1_OK;
+void Log(Ctx& ctx, uint32_t level, std::string_view key, std::string_view fallback,
+         std::span<const std::string_view> arguments = {}) noexcept {
+    try {
+        if (ctx.core && ctx.core->log)
+            ctx.core->log(ctx.core->user, level, StringView(ctx.text.Format(key, fallback, arguments)));
+    } catch (...) {}
 }
 
 CabbirdIl2CppClassV1* find_class(const CabbirdIl2CppApiV1* api, const char* ns, const char* name) {
@@ -130,7 +117,7 @@ CabbirdIl2CppClassV1* find_class(const CabbirdIl2CppApiV1* api, const char* ns, 
 
 bool resolve_metadata(const CabbirdIl2CppApiV1* api, Ctx* ctx) {
     if (!api || !api->il2cpp_class_get_method_from_name || !api->il2cpp_runtime_invoke) {
-        if (ctx->logged_error != 1) { logv(ctx->core, 2, "nsc: il2cpp api missing methods"); ctx->logged_error = 1; }
+        if (ctx->logged_error != 1) { Log(*ctx, 2, "log.api_missing", "No Skill Cooldown: IL2CPP metadata APIs unavailable"); ctx->logged_error = 1; }
         return false;
     }
     ctx->cls_skill_cd_mgr = find_class(api, kNs, kClsSkillCDManager);
@@ -138,7 +125,7 @@ bool resolve_metadata(const CabbirdIl2CppApiV1* api, Ctx* ctx) {
         ? api->il2cpp_class_get_method_from_name(ctx->cls_skill_cd_mgr, kMClearAll, 1)
         : nullptr;
     if (!ctx->m_clear_all) {
-        if (ctx->logged_error != 3) { logv(ctx->core, 2, "nsc: ClearAllSkillCoolDown not found"); ctx->logged_error = 3; }
+        if (ctx->logged_error != 3) { Log(*ctx, 2, "log.method_missing", "No Skill Cooldown: cooldown reset method not found"); ctx->logged_error = 3; }
         return false;
     }
     // SP fill (AliveProperty) and charge fill (SkillProperty -> Skill -> CoolDown).
@@ -156,9 +143,12 @@ bool resolve_metadata(const CabbirdIl2CppApiV1* api, Ctx* ctx) {
     if (ctx->cls_cool_down) {
         ctx->m_set_current_charge = api->il2cpp_class_get_method_from_name(ctx->cls_cool_down, kMSetCurrentCharge, 1);
         ctx->f_charge_max = api->il2cpp_class_get_field_from_name(ctx->cls_cool_down, kFChargeMax);
+        if (ctx->f_charge_max && cabbird::sdk::il2cpp::Context(*api).TypeName(
+                api->il2cpp_field_get_type(ctx->f_charge_max)) != "System.Int32")
+            ctx->f_charge_max = nullptr;
     }
     ctx->metadata_ok.store(true, std::memory_order_relaxed);
-    if (ctx->logged_error != 0) { logv(ctx->core, 1, "nsc: metadata ready"); ctx->logged_error = 0; }
+    if (ctx->logged_error != 0) { Log(*ctx, 1, "log.ready", "No Skill Cooldown: metadata ready"); ctx->logged_error = 0; }
     return true;
 }
 
@@ -217,24 +207,35 @@ void fill_charge(const CabbirdIl2CppApiV1* api, Ctx* ctx, uint64_t aliveData) {
     if (exc || !skillProp) return;
     CabbirdIl2CppObjectV1* skills = api->il2cpp_runtime_invoke(ctx->m_get_skills, skillProp, nullptr, &exc);
     if (exc || !skills) return;
-    uint64_t items = 0;
-    uint32_t size = 0;
-    if (!rd_u64(ctx->core, reinterpret_cast<uintptr_t>(skills) + kListItems, &items) || !ptr_ok(items)) return;
-    if (!rd_u32(ctx->core, reinterpret_cast<uintptr_t>(skills) + kListSize, &size)) return;
-    if (size == 0 || size > 64) return;
-    for (uint32_t i = 0; i < size; ++i) {
-        uint64_t skill = 0;
-        if (!rd_u64(ctx->core, items + kArrayData + static_cast<uint64_t>(i) * 8, &skill) || !ptr_ok(skill)) continue;
+    // Use the managed collection contract instead of assuming List<T>/array offsets.
+    cabbird::sdk::il2cpp::Context runtime(*api);
+    auto* listClass = api->il2cpp_object_get_class(skills);
+    const auto* getCount = runtime.FindMethodBySignature(listClass, "get_Count", {});
+    const auto* getItem = runtime.FindMethodBySignature(listClass, "get_Item", {"System.Int32"});
+    if (!getCount || !getItem ||
+        runtime.TypeName(api->il2cpp_method_get_return_type(getCount)) != "System.Int32") return;
+    auto itemType = runtime.TypeName(api->il2cpp_method_get_return_type(getItem));
+    std::replace(itemType.begin(), itemType.end(), '/', '.');
+    if (itemType != "Lens.Gameplay.Modules.BigWorld.SkillProperty.Skill") return;
+    CabbirdIl2CppObjectV1* boxedCount = nullptr;
+    if (!runtime.Invoke(getCount, skills, nullptr, &boxedCount) || !boxedCount) return;
+    const auto* count = static_cast<const int32_t*>(api->il2cpp_object_unbox(boxedCount));
+    if (!count || *count <= 0 || *count > 64) return;
+    const int32_t size = *count;
+    for (int32_t i = 0; i < size; ++i) {
+        CabbirdIl2CppObjectV1* skill = nullptr;
+        void* itemArgs[]{&i};
+        if (!runtime.Invoke(getItem, skills, itemArgs, &skill) || !skill) continue;
         if (!ctx->m_get_cool_down) {
             CabbirdIl2CppClassV1* skill_klass = api->il2cpp_object_get_class(
-                reinterpret_cast<CabbirdIl2CppObjectV1*>(skill));
+                skill);
             if (skill_klass) {
                 ctx->m_get_cool_down = api->il2cpp_class_get_method_from_name(skill_klass, kMGetCoolDown, 0);
             }
         }
         if (!ctx->m_get_cool_down) continue;
         CabbirdIl2CppObjectV1* coolDown = api->il2cpp_runtime_invoke(
-            ctx->m_get_cool_down, reinterpret_cast<CabbirdIl2CppObjectV1*>(skill), nullptr, &exc);
+            ctx->m_get_cool_down, skill, nullptr, &exc);
         if (exc || !coolDown) { exc = nullptr; continue; }
         int32_t cmax = 0;
         api->il2cpp_field_get_value(coolDown, ctx->f_charge_max, &cmax);
@@ -276,31 +277,38 @@ void fill_all_entities(const CabbirdIl2CppApiV1* api, Ctx* ctx) {
         fill_charge(api, ctx, data);
     }
     if (!ctx->logged_entities) {
-        logv(ctx->core, 1, "nsc: entities filled (%u entities, %u cleared)", pets, cleared);
+        const std::string counts[]{std::to_string(pets), std::to_string(cleared)};
+        const std::string_view arguments[]{counts[0], counts[1]};
+        Log(*ctx, 1, "log.filled", "No Skill Cooldown: filled {0} entities, cleared {1}", arguments);
         ctx->logged_entities = true;
     }
 }
 
-CabbirdStatusV1 CABBIRD_CALL runtime_tick(void* user, const CabbirdIl2CppApiV1* api) {
-    Ctx* ctx = static_cast<Ctx*>(user);
-    if (!ctx || !api) return Ok();
+CabbirdStatusV1 CABBIRD_CALL runtime_tick(void* user, const CabbirdIl2CppApiV1* api) noexcept {
+    try {
+        Ctx* ctx = static_cast<Ctx*>(user);
+        if (!ctx || !api) return Ok();
+        if (api->struct_size < sizeof(*api) || api->api_version != 1 ||
+            !api->il2cpp_class_get_methods || !api->il2cpp_method_get_name ||
+            !api->il2cpp_method_get_param_count || !api->il2cpp_method_get_param ||
+            !api->il2cpp_method_get_return_type || !api->il2cpp_class_get_parent ||
+            !api->il2cpp_type_get_name || !api->il2cpp_free || !api->il2cpp_object_unbox ||
+            !api->il2cpp_field_get_type)
+            return {CABBIRD_STATUS_V1_UNAVAILABLE, 0, {}};
 
-    if (!ctx->metadata_ok.load(std::memory_order_relaxed)) {
-        if (!resolve_metadata(api, ctx)) return Ok();
-    }
-    if (!ctx->core || !ctx->core->read_memory) {
-        if (ctx->logged_error != 5) { logv(ctx->core, 2, "nsc: core.read_memory missing"); ctx->logged_error = 5; }
+        if (!ctx->metadata_ok.load(std::memory_order_relaxed)) {
+            if (!resolve_metadata(api, ctx)) return Ok();
+        }
+        if (ctx->enabled.load(std::memory_order_relaxed)) {
+            fill_all_entities(api, ctx);
+        }
         return Ok();
-    }
-    if (ctx->enabled.load(std::memory_order_relaxed)) {
-        fill_all_entities(api, ctx);
-    }
-    return Ok();
+    } catch (...) { return {CABBIRD_STATUS_V1_FAILED, 0, {}}; }
 }
 
 CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** context) {
     if (!host || !context) return {CABBIRD_STATUS_V1_INVALID_ARGUMENT, 0, {nullptr, 0}};
-    Ctx* ctx = new (std::nothrow) Ctx();
+    Ctx* ctx = new (std::nothrow) Ctx(host);
     if (!ctx) return {CABBIRD_STATUS_V1_FAILED, 0, {nullptr, 0}};
     *context = ctx;
 
@@ -311,8 +319,6 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** context) 
                                                          CABBIRD_IL2CPP_SERVICE_V1_VERSION).get();
     ctx->entities = services.Query<CabbirdUnityEntitiesServiceV1>(CABBIRD_UNITY_ENTITIES_SERVICE_V1_ID,
                                                                   CABBIRD_UNITY_ENTITIES_SERVICE_V1_VERSION).get();
-    logv(ctx->core, 1, "nsc: load core=%d il2cpp=%d entities=%d",
-         ctx->core ? 1 : 0, ctx->il2cpp ? 1 : 0, ctx->entities ? 1 : 0);
     return Ok();
 }
 
@@ -333,16 +339,20 @@ void CABBIRD_CALL Unload(void* context) {
 }
 
 void CABBIRD_CALL Update(void* context, double /*delta_seconds*/) {
-    Ctx* ctx = static_cast<Ctx*>(context);
-    if (!ctx || !ctx->il2cpp || !ctx->il2cpp->with_runtime) return;
+    try {
+        Ctx* ctx = static_cast<Ctx*>(context);
+        if (!ctx || !ctx->il2cpp || !ctx->il2cpp->with_runtime) return;
 
-    const CabbirdStatusV1 st = ctx->il2cpp->with_runtime(ctx->il2cpp->user, runtime_tick, ctx);
-    if (st.code != CABBIRD_STATUS_V1_OK) {
-        if (ctx->logged_error != 100 + (int)st.code) {
-            logv(ctx->core, 2, "nsc: with_runtime status=%d", (int)st.code);
-            ctx->logged_error = 100 + (int)st.code;
+        const CabbirdStatusV1 st = ctx->il2cpp->with_runtime(ctx->il2cpp->user, runtime_tick, ctx);
+        if (st.code != CABBIRD_STATUS_V1_OK) {
+            if (ctx->logged_error != 100 + (int)st.code) {
+                const std::string status = std::to_string(st.code);
+                const std::string_view arguments[]{status};
+                Log(*ctx, 2, "log.runtime_failed", "No Skill Cooldown: runtime access failed ({0})", arguments);
+                ctx->logged_error = 100 + (int)st.code;
+            }
         }
-    }
+    } catch (...) {}
 }
 
 void CABBIRD_CALL Draw(void* /*context*/, const CabbirdUiServiceV1* /*ui*/) {
@@ -353,7 +363,8 @@ void CABBIRD_CALL Draw(void* /*context*/, const CabbirdUiServiceV1* /*ui*/) {
 
 CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(
     CabbirdPluginDescriptorV1* descriptor) {
-    if (!descriptor || descriptor->struct_size < sizeof(*descriptor)) {
+    if (!descriptor || descriptor->struct_size < sizeof(*descriptor) ||
+        descriptor->api_major != CABBIRD_PLUGIN_API_V1_MAJOR) {
         return {CABBIRD_STATUS_V1_INVALID_ARGUMENT, 0, {nullptr, 0}};
     }
     *descriptor = {

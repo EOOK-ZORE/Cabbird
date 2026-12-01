@@ -19,7 +19,7 @@
     "action.scan": "扫描",
     "action.start": "开始",
     "action.stop": "停止",
-    "queue.filtered_all": "当前分类筛选隐藏了全部目标：请勾选更多类别或点「全选」。",
+    "queue.filtered_all": "当前分类筛选隐藏了全部目标：请勾选更多类别或点「全选」",
     "queue.skip_breakdown": "跳过明细：已完成 {0}、未出现 {1}、不支持 {2}、超时 {3}",
     "queue.progress": "{0} 个目标；当前第 {5} 个；已访问 {1}；本次奖励确认 {2}；跳过 {3}（状态未知超时 {4}）",
     "log.scan_complete": "收集物扫描完成：{0}",

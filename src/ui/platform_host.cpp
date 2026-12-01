@@ -6145,45 +6145,74 @@ private:
         status_failure_ = false;
     }
 
-    void DrawNoticeEmphasis(const std::string& text) const {
-        ImGui::TextUnformatted(text.c_str());
-        if (ImGui::GetItemRectSize().y > ImGui::GetTextLineHeight() * 1.6f) return;
+    void DrawNoticeEmphasis(const char* text, const char* text_end) const {
+        ImGui::TextUnformatted(text, text_end);
         const ImVec2 origin = ImGui::GetItemRectMin();
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
             ImVec2(origin.x + std::max(0.5f, Scaled(0.5f)), origin.y),
-            ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+            ImGui::GetColorU32(ImGuiCol_Text), text, text_end);
     }
 
     void DrawNoticeRuns(const std::vector<cabbird::NoticeRun>& runs) {
-        ImGui::PushTextWrapPos(0.0f);
-        for (std::size_t index = 0; index < runs.size(); ++index) {
-            if (index > 0) ImGui::SameLine(0.0f, 0.0f);
-            const cabbird::NoticeRun& run = runs[index];
-            switch (run.style) {
-            case cabbird::NoticeRunStyle::Text:
-                ImGui::TextUnformatted(run.text.c_str());
-                break;
-            case cabbird::NoticeRunStyle::Emphasis:
-                DrawNoticeEmphasis(run.text);
-                break;
-            case cabbird::NoticeRunStyle::Code:
-                ImGui::TextColored(kNoticeMutedInk, "%s", run.text.c_str());
-                break;
-            case cabbird::NoticeRunStyle::Link:
-                ImGui::PushStyleColor(ImGuiCol_Text, kNoticeLinkInk);
-                ImGui::TextUnformatted(run.text.c_str());
-                ImGui::PopStyleColor();
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                    ImGui::SetTooltip("%s", run.url.c_str());
-                }
-                if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-                    pending_external_url_ = run.url;
-                }
-                break;
+        std::string text;
+        for (const cabbird::NoticeRun& run : runs) text += run.text;
+        ImFont* const font = ImGui::GetFont();
+        const float font_size = ImGui::GetFontSize();
+        const float wrap_width = ImGui::GetContentRegionAvail().x;
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        float y = origin.y;
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(-1.0f);
+        const char* const text_begin = text.data();
+        const char* const text_end = text_begin + text.size();
+        for (const char* line = text_begin; line < text_end;) {
+            // Wrap the whole paragraph so styled fragments share the same left edge.
+            const char* line_end = font->CalcWordWrapPositionA(
+                font_size / font->FontSize, line, text_end, wrap_width);
+            if (line_end == line) {
+                unsigned int codepoint{};
+                line_end += ImTextCharFromUtf8(&codepoint, line, text_end);
             }
+            float x = origin.x;
+            std::size_t run_begin = 0;
+            for (const cabbird::NoticeRun& run : runs) {
+                const char* const begin = std::max(line, text_begin + run_begin);
+                run_begin += run.text.size();
+                const char* const end = std::min(line_end, text_begin + run_begin);
+                if (begin >= end) continue;
+                ImGui::SetCursorScreenPos(ImVec2(x, y));
+                switch (run.style) {
+                case cabbird::NoticeRunStyle::Text:
+                    ImGui::TextUnformatted(begin, end);
+                    break;
+                case cabbird::NoticeRunStyle::Emphasis:
+                    DrawNoticeEmphasis(begin, end);
+                    break;
+                case cabbird::NoticeRunStyle::Code:
+                case cabbird::NoticeRunStyle::Link:
+                    ImGui::PushStyleColor(ImGuiCol_Text,
+                        run.style == cabbird::NoticeRunStyle::Link ? kNoticeLinkInk : kNoticeMutedInk);
+                    ImGui::TextUnformatted(begin, end);
+                    ImGui::PopStyleColor();
+                    if (run.style == cabbird::NoticeRunStyle::Link) {
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                            ImGui::SetTooltip("%s", run.url.c_str());
+                        }
+                        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+                            pending_external_url_ = run.url;
+                        }
+                    }
+                    break;
+                }
+                x += font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, begin, end).x;
+            }
+            y += ImGui::GetTextLineHeight();
+            line = line_end;
+            while (line < text_end && (*line == ' ' || *line == '\t')) ++line;
         }
         ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
     }
 
     void DrawNoticeDocument(const cabbird::NoticeDocument& document) {

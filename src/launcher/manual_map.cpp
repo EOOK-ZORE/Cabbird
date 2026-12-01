@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <cstdio>
 #include <cwchar>
 #include <cwctype>
 #include <fstream>
@@ -21,6 +22,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -290,6 +292,20 @@ std::wstring Fold(std::wstring value) {
         return static_cast<wchar_t>(std::towlower(ch));
     });
     return value;
+}
+
+// Dependency file names reach the diagnostics as UTF-8; widening to the ANSI code page would
+// mangle any name the installation path spells outside it.
+std::string WideUtf8(const std::wstring_view value) {
+    if (value.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
+        static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+    if (size <= 0) return {};
+    std::string result(static_cast<std::size_t>(size), '\0');
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
+            static_cast<int>(value.size()), result.data(), size, nullptr, nullptr) != size)
+        return {};
+    return result;
 }
 
 bool SameUser(HANDLE process, DWORD& error) noexcept {
@@ -1010,7 +1026,7 @@ std::optional<std::uintptr_t> RemoteAddressForLocalProcedure(
 
 bool RemoteLoadLibrary(
     HANDLE process, const std::filesystem::path& path,
-    RemoteModuleMap& modules, std::string& failure) {
+    RemoteModuleMap& modules, std::string& failure, DWORD& loader_result) {
     const FARPROC local_load_library = GetProcAddress(
         GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
     const auto remote_load_library =
@@ -1043,6 +1059,11 @@ bool RemoteLoadLibrary(
         failure = "remote dependency loader did not complete";
         return false;
     }
+    // The thread's exit code is LoadLibraryW's result in the target: zero means the target's
+    // loader refused the module, which is a different fault from "loaded but not enumerable".
+    // GetExitCodeThread only carries a DWORD, so a non-zero value identifies "accepted" without
+    // reproducing the 64-bit HMODULE; the module snapshot below stays authoritative.
+    static_cast<void>(GetExitCodeThread(thread.Get(), &loader_result));
     DWORD snapshot_error{};
     modules = SnapshotModules(process, snapshot_error);
     if (snapshot_error != ERROR_SUCCESS) {
@@ -1057,11 +1078,16 @@ bool EnsureRemoteModule(
     RemoteModuleMap& modules, std::string& failure) {
     const std::wstring name = Fold(requested.filename().wstring());
     if (FindRemoteModule(modules, requested) != modules.end()) return true;
-    if (!RemoteLoadLibrary(process, requested, modules, failure)) return false;
+    DWORD loader_result{};
+    if (!RemoteLoadLibrary(process, requested, modules, failure, loader_result)) return false;
     if (FindRemoteModule(modules, requested) != modules.end()) return true;
     const bool api_set = name.starts_with(L"api-ms-") || name.starts_with(L"ext-ms-");
     if (api_set) return true;
-    failure = "remote dependency was not visible after loading";
+    char result_text[32]{};
+    std::snprintf(result_text, sizeof(result_text), "0x%lx",
+        static_cast<unsigned long>(loader_result));
+    failure = "remote dependency was not visible after loading: " +
+        WideUtf8(name) + " (remote loader thread exit code " + result_text + ")";
     return false;
 }
 
@@ -1470,17 +1496,17 @@ AttachableProcess InspectAttachableProcess(DWORD process_id) noexcept {
         return result;
     }
     DWORD error{};
+    result.owned_by_current_user = SameUser(process.Get(), error);
+    if (error != ERROR_SUCCESS || !result.owned_by_current_user) {
+        result.inspection_error = error;
+        return result;
+    }
     result.executable_path = ProcessPath(process.Get(), error);
     if (error != ERROR_SUCCESS) {
         result.inspection_error = error;
         return result;
     }
     result.executable_name = result.executable_path.filename().wstring();
-    result.owned_by_current_user = SameUser(process.Get(), error);
-    if (error != ERROR_SUCCESS || !result.owned_by_current_user) {
-        result.inspection_error = error;
-        return result;
-    }
     result.x64 = IsX64Process(process.Get(), error);
     if (error != ERROR_SUCCESS || !result.x64) {
         result.inspection_error = error;
@@ -1502,7 +1528,8 @@ std::vector<AttachableProcess> EnumerateAttachableProcesses(
         const std::wstring folded_requested = Fold(std::wstring(executable_name));
         do {
             if (folded_requested.empty() || Fold(entry.szExeFile) == folded_requested) {
-                result.push_back(InspectAttachableProcess(entry.th32ProcessID));
+                auto process = InspectAttachableProcess(entry.th32ProcessID);
+                result.push_back(std::move(process));
             }
             entry.dwSize = sizeof(entry);
         } while (Process32NextW(snapshot.Get(), &entry) != FALSE);

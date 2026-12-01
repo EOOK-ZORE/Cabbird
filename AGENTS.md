@@ -142,12 +142,16 @@ CMake 文件、构建产物或正在运行的游戏文件来掩盖源码问题�
 ## Profile 与游戏兼容数据（强制）
 
 采用「Profile 保存兼容数据，宿主统一加载，适配器校验后使用」的设计。
-当前 Unity 方法资料位于 `profiles/unity-build-profiles.json`，解析与解析结果校验由
+当前 Unity 方法资料分别位于 `profiles/cn/unity-build-profiles.json`、
+`profiles/global/unity-build-profiles.json` 与 `profiles/jp/unity-build-profiles.json`，解析与解析结果校验由
 `UnityBuildProfile` 负责，活动证据由 `UnityProfileRuntime` 发布。构建 ID 用于说明资料来源，
 RVA 路线必须验证实际入口字节，禁止仅凭版本字符串相信地址。
 
 - **插件兼容资料只有一个入口**：凡自行使用扫描签名、RVA、入口字节、固定游戏字段偏移、虚表槽位、
-  记录尺寸或步长的插件，必须统一放在 `profile/compatibility.profile.json`，同一插件的全部能力共用
+  记录尺寸或步长的插件，必须统一通过 `compatibility.profile.json` 入口读取；客户端专用资料放在
+  `profile/cn/compatibility.profile.json`、`profile/global/compatibility.profile.json` 与
+  `profile/jp/compatibility.profile.json`，宿主依据已验证的活动 Profile
+  选择，客户端无关资料可直接放在 `profile/compatibility.profile.json`。同一插件的全部能力共用每个客户端的
   这一份文件，禁止另建 `replay.profile.json` 等功能专用兼容文件。仅消费宿主服务或经完整名称、类型、
   尺寸校验的运行时元数据、且没有自带固定兼容数据的插件，不创建空 Profile，也不复制宿主的兼容资料。
 - **signature / offset 只能放在 Profile**：扫描签名、入口字节、相对调用位置、游戏对象字段偏移、

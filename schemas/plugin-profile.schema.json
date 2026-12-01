@@ -1,6 +1,5 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://cabbird.dev/schemas/plugin-profile.schema.json",
   "title": "Cabbird Plugin Compatibility Profile",
   "type": "object",
   "additionalProperties": false,

@@ -192,12 +192,13 @@ struct Context {
     // Game-thread runtime bindings & cached camera objects (GC-rooted, freed on Stop/Cleanup).
     CameraBindings bindings;
     std::chrono::steady_clock::time_point nextBindAttempt{};
+    std::chrono::steady_clock::time_point nextSceneBindAttempt{};
     bool hooksInstalledAttempted{false};
     CabbirdIl2CppGCHandleV1 cachedCamHandle{};
     CabbirdIl2CppGCHandleV1 cachedCamTfHandle{};
     std::atomic<Object*> fastCamPtr{nullptr};
     std::atomic<Object*> fastCamTfPtr{nullptr};
-    std::atomic_bool urpRenderObserved{false};
+    std::atomic_bool cameraRenderObserved{false};
 
     // Free-camera state (Game thread only).
     bool freeCamInitialized{false};
@@ -216,7 +217,10 @@ struct Context {
     std::chrono::steady_clock::time_point lastAoiUpdate{};
 
     // Hook slots.
-    HookSlot hookUrpRender;
+    HookSlot hookRenderCameraStack;
+    HookSlot hookRenderSingleCamera;
+    HookSlot hookSceneUpdate;
+    HookSlot hookSceneLateUpdate;
     HookSlot hookInputMovement;
     HookSlot hookInputJump;
     HookSlot hookInputEvade;
@@ -406,32 +410,30 @@ FreeCameraInput SampleFreeCameraInput(const Context& c) noexcept {
 // Game-thread Hook Detours
 // ============================================================================
 
-void CABBIRD_CALL DetourUrpRender(Object* self, std::uintptr_t renderCtx,
-                                  Object* cameras, const Method* mi) noexcept {
-    Context* c = g_activeContext.load(std::memory_order_acquire);
-    if (!c) return;
-    const auto origAddr = c->hookUrpRender.original.load(std::memory_order_acquire);
-    const auto orig = reinterpret_cast<UrpRenderFn>(origAddr);
+void RenderCameraWithOverrides(Context* c, HookSlot& slot, std::uintptr_t renderCtx,
+                               Object* renderedCamera, const Method* mi) noexcept {
+    const auto origAddr = slot.original.load(std::memory_order_acquire);
+    const auto orig = reinterpret_cast<UrpRenderCameraFn>(origAddr);
     if (!orig) return;
 
-    HookLease lease(c->hooks, c->hookUrpRender.handle);
+    HookLease lease(c->hooks, slot.handle);
     if (!lease || !c->running.load(std::memory_order_acquire)) {
-        orig(self, renderCtx, cameras, mi);
+        orig(renderCtx, renderedCamera, mi);
         return;
     }
-
-    c->urpRenderObserved.store(true, std::memory_order_relaxed);
 
     Object* cam = c->fastCamPtr.load(std::memory_order_acquire);
     Object* camTf = c->fastCamTfPtr.load(std::memory_order_acquire);
     const bool directOk = c->bindings.nativeDirectVerified &&
-                          cam && camTf &&
+                          cam && camTf && renderedCamera == cam &&
                           c->bindings.IsUnityObjectAliveFast(cam) &&
                           c->bindings.IsUnityObjectAliveFast(camTf);
     if (!directOk) {
-        orig(self, renderCtx, cameras, mi);
+        orig(renderCtx, renderedCamera, mi);
         return;
     }
+
+    c->cameraRenderObserved.store(true, std::memory_order_relaxed);
 
     UnityVec3 origPos{};
     UnityQuat origRot{};
@@ -519,8 +521,8 @@ void CABBIRD_CALL DetourUrpRender(Object* self, std::uintptr_t renderCtx,
         }
     } catch (...) {}
 
-    // Render the entire frame with our applied camera position and FOV.
-    orig(self, renderCtx, cameras, mi);
+    // Render the main camera (including its stack) with our position and FOV.
+    orig(renderCtx, renderedCamera, mi);
 
     // Immediately restore original camera transform and FOV so Cinemachine state,
     // dynamic FOV transitions, and static cameras never accumulate or drift.
@@ -536,14 +538,93 @@ void CABBIRD_CALL DetourUrpRender(Object* self, std::uintptr_t renderCtx,
     }
 }
 
-void CABBIRD_CALL DetourInputMovement(Object* self, Object* inputValue, const Method* mi) noexcept {
+void CABBIRD_CALL DetourRenderCameraStack(std::uintptr_t renderCtx, Object* camera,
+                                         const Method* mi) noexcept {
+    if (Context* c = g_activeContext.load(std::memory_order_acquire)) {
+        RenderCameraWithOverrides(c, c->hookRenderCameraStack, renderCtx, camera, mi);
+    }
+}
+
+void CABBIRD_CALL DetourRenderSingleCamera(std::uintptr_t renderCtx, Object* camera,
+                                          const Method* mi) noexcept {
+    if (Context* c = g_activeContext.load(std::memory_order_acquire)) {
+        RenderCameraWithOverrides(c, c->hookRenderSingleCamera, renderCtx, camera, mi);
+    }
+}
+
+struct CameraPositionOverride {
+    const CameraBindings& bindings;
+    Object* transform{};
+    UnityVec3 saved{};
+    bool applied{};
+
+    CameraPositionOverride(const CameraBindings& cameraBindings, Object* cameraTransform,
+                           const Vec3& position) noexcept
+        : bindings(cameraBindings), transform(cameraTransform) {
+        if (bindings.CallNativeGetPos(transform, saved)) {
+            UnityVec3 desired = ToUnity(position);
+            applied = seh::CallTransformVec3(
+                reinterpret_cast<NativeTransformVec3Fn>(bindings.nativeSetPos.address),
+                transform, &desired, bindings.nativeSetPos.method);
+        }
+    }
+    ~CameraPositionOverride() noexcept {
+        if (applied) {
+            seh::CallTransformVec3(
+                reinterpret_cast<NativeTransformVec3Fn>(bindings.nativeSetPos.address),
+                transform, &saved, bindings.nativeSetPos.method);
+        }
+    }
+};
+
+void StreamSceneWithCamera(Context* c, HookSlot& slot, const Method* expected,
+                           Object* self, const Method* mi) {
+    const auto orig = reinterpret_cast<InstanceVoid0Fn>(slot.original.load(std::memory_order_acquire));
+    if (!orig) return;
+    HookLease lease(c->hooks, slot.handle);
+    Object* camTf = c->fastCamTfPtr.load(std::memory_order_acquire);
+    if (!lease || !c->running.load(std::memory_order_acquire) ||
+        !c->freeCamera.load(std::memory_order_relaxed) || !c->lodFollow.load(std::memory_order_relaxed) ||
+        !c->freeCamInitialized || !c->bindings.nativeDirectVerified ||
+        (mi && mi != expected) || !c->bindings.IsUnityObjectAliveFast(camTf)) {
+        orig(self, mi);
+        return;
+    }
+    // Terrain, buildings and other streaming modules sample the camera before
+    // URP rendering. Keep the override local to their update, including unwinding.
+    CameraPositionOverride position(c->bindings, camTf, c->freeCamPos);
+    orig(self, mi);
+}
+
+void CABBIRD_CALL DetourSceneUpdate(Object* self, const Method* mi) {
+    if (Context* c = g_activeContext.load(std::memory_order_acquire)) {
+        StreamSceneWithCamera(c, c->hookSceneUpdate, c->bindings.sceneUpdateMethod, self, mi);
+    }
+}
+
+void CABBIRD_CALL DetourSceneLateUpdate(Object* self, const Method* mi) {
+    if (Context* c = g_activeContext.load(std::memory_order_acquire)) {
+        StreamSceneWithCamera(c, c->hookSceneLateUpdate, c->bindings.sceneLateUpdateMethod, self, mi);
+    }
+}
+
+// Shared IL2CPP interpreter entries supply the dispatched MethodInfo; do not
+// suppress unrelated methods using that same native entry. Direct AOT calls
+// can omit MethodInfo. These game detours must also let original game exceptions
+// unwind to InputSystem rather than terminating in a noexcept game detour.
+bool MatchesInputMethod(const Method* actual, const Method* expected) noexcept {
+    return actual == nullptr || actual == expected;
+}
+
+void CABBIRD_CALL DetourInputMovement(Object* self, Object* inputValue, const Method* mi) {
     Context* c = g_activeContext.load(std::memory_order_acquire);
     if (!c) return;
     const auto orig = reinterpret_cast<InstanceVoid1ObjFn>(c->hookInputMovement.original.load(std::memory_order_acquire));
     if (!orig) return;
     HookLease lease(c->hooks, c->hookInputMovement.handle);
     if (lease && c->running.load(std::memory_order_acquire) &&
-        c->freeCamera.load(std::memory_order_relaxed)) {
+        c->freeCamera.load(std::memory_order_relaxed) &&
+        MatchesInputMethod(mi, c->bindings.inputMovementMethod)) {
         if (c->allowMoveCancelPass.load(std::memory_order_relaxed) && c->input && c->input->snapshot) {
             CabbirdInputSnapshotV1 snap{sizeof(snap)};
             if (Succeeded(c->input->snapshot(c->input->user, &snap)) &&
@@ -559,79 +640,85 @@ void CABBIRD_CALL DetourInputMovement(Object* self, Object* inputValue, const Me
     orig(self, inputValue, mi);
 }
 
-void CABBIRD_CALL DetourInputJump(Object* self, const Method* mi) noexcept {
+void CABBIRD_CALL DetourInputJump(Object* self, const Method* mi) {
     Context* c = g_activeContext.load(std::memory_order_acquire);
     if (!c) return;
     const auto orig = reinterpret_cast<InstanceVoid0Fn>(c->hookInputJump.original.load(std::memory_order_acquire));
     if (!orig) return;
     HookLease lease(c->hooks, c->hookInputJump.handle);
     if (lease && c->running.load(std::memory_order_acquire) &&
-        c->freeCamera.load(std::memory_order_relaxed)) {
+        c->freeCamera.load(std::memory_order_relaxed) &&
+        MatchesInputMethod(mi, c->bindings.inputJumpMethod)) {
         return;
     }
     orig(self, mi);
 }
 
-void CABBIRD_CALL DetourInputEvade(Object* self, Object* inputValue, const Method* mi) noexcept {
+void CABBIRD_CALL DetourInputEvade(Object* self, Object* inputValue, const Method* mi) {
     Context* c = g_activeContext.load(std::memory_order_acquire);
     if (!c) return;
     const auto orig = reinterpret_cast<InstanceVoid1ObjFn>(c->hookInputEvade.original.load(std::memory_order_acquire));
     if (!orig) return;
     HookLease lease(c->hooks, c->hookInputEvade.handle);
     if (lease && c->running.load(std::memory_order_acquire) &&
-        c->freeCamera.load(std::memory_order_relaxed)) {
+        c->freeCamera.load(std::memory_order_relaxed) &&
+        MatchesInputMethod(mi, c->bindings.inputEvadeMethod)) {
         return;
     }
     orig(self, inputValue, mi);
 }
 
-void CABBIRD_CALL DetourInputFlyUp(Object* self, Object* inputValue, const Method* mi) noexcept {
+void CABBIRD_CALL DetourInputFlyUp(Object* self, Object* inputValue, const Method* mi) {
     Context* c = g_activeContext.load(std::memory_order_acquire);
     if (!c) return;
     const auto orig = reinterpret_cast<InstanceVoid1ObjFn>(c->hookInputFlyUp.original.load(std::memory_order_acquire));
     if (!orig) return;
     HookLease lease(c->hooks, c->hookInputFlyUp.handle);
     if (lease && c->running.load(std::memory_order_acquire) &&
-        c->freeCamera.load(std::memory_order_relaxed)) {
+        c->freeCamera.load(std::memory_order_relaxed) &&
+        MatchesInputMethod(mi, c->bindings.inputFlyUpMethod)) {
         return;
     }
     orig(self, inputValue, mi);
 }
 
-void CABBIRD_CALL DetourInputFlyFall(Object* self, Object* inputValue, const Method* mi) noexcept {
+void CABBIRD_CALL DetourInputFlyFall(Object* self, Object* inputValue, const Method* mi) {
     Context* c = g_activeContext.load(std::memory_order_acquire);
     if (!c) return;
     const auto orig = reinterpret_cast<InstanceVoid1ObjFn>(c->hookInputFlyFall.original.load(std::memory_order_acquire));
     if (!orig) return;
     HookLease lease(c->hooks, c->hookInputFlyFall.handle);
     if (lease && c->running.load(std::memory_order_acquire) &&
-        c->freeCamera.load(std::memory_order_relaxed)) {
+        c->freeCamera.load(std::memory_order_relaxed) &&
+        MatchesInputMethod(mi, c->bindings.inputFlyFallMethod)) {
         return;
     }
     orig(self, inputValue, mi);
 }
 
-void CABBIRD_CALL DetourInputFlySprint(Object* self, Object* inputValue, const Method* mi) noexcept {
+void CABBIRD_CALL DetourInputFlySprint(Object* self, Object* inputValue, const Method* mi) {
     Context* c = g_activeContext.load(std::memory_order_acquire);
     if (!c) return;
     const auto orig = reinterpret_cast<InstanceVoid1ObjFn>(c->hookInputFlySprint.original.load(std::memory_order_acquire));
     if (!orig) return;
     HookLease lease(c->hooks, c->hookInputFlySprint.handle);
     if (lease && c->running.load(std::memory_order_acquire) &&
-        c->freeCamera.load(std::memory_order_relaxed)) {
+        c->freeCamera.load(std::memory_order_relaxed) &&
+        MatchesInputMethod(mi, c->bindings.inputFlySprintMethod)) {
         return;
     }
     orig(self, inputValue, mi);
 }
 
-void CABBIRD_CALL DetourInputSwimSprint(Object* self, Object* inputValue, const Method* mi) noexcept {
+void CABBIRD_CALL DetourInputSwimSprint(Object* self, Object* inputValue, const Method* mi) {
     Context* c = g_activeContext.load(std::memory_order_acquire);
     if (!c) return;
     const auto orig = reinterpret_cast<InstanceVoid1ObjFn>(c->hookInputSwimSprint.original.load(std::memory_order_acquire));
     if (!orig) return;
     HookLease lease(c->hooks, c->hookInputSwimSprint.handle);
     if (lease && c->running.load(std::memory_order_acquire) &&
-        c->freeCamera.load(std::memory_order_relaxed)) {
+        c->freeCamera.load(std::memory_order_relaxed) &&
+        MatchesInputMethod(mi, c->bindings.inputSwimSprintMethod)) {
         return;
     }
     orig(self, inputValue, mi);
@@ -646,10 +733,20 @@ void InstallHook(Context& c, HookSlot& slot, std::uintptr_t target, void* detour
     req.label = StringView(label);
     std::uintptr_t orig = 0;
     CabbirdGenerationHandleV1 handle{};
-    if (Succeeded(c.hooks->create(c.hooks->user, &req, &orig, &handle)) && orig && handle.id) {
+    const auto status = c.hooks->create(c.hooks->user, &req, &orig, &handle);
+    if (Succeeded(status) && orig && handle.id) {
         slot.original.store(orig, std::memory_order_release);
         slot.handle = handle;
         slot.installed = true;
+    } else {
+        try {
+            const std::string code = std::to_string(status.code);
+            const std::string_view detail = status.message.data
+                ? std::string_view(status.message.data, status.message.size) : std::string_view{};
+            const std::array<std::string_view, 3> args{label, code, detail};
+            LogWarning(c, c.text.Format("log.hook_install",
+                "Camera Tools: hook {0} could not be installed (status {1}: {2}).", args));
+        } catch (...) {}
     }
 }
 
@@ -663,10 +760,19 @@ void ReleaseHook(Context& c, HookSlot& slot) noexcept {
     slot.installed = false;
 }
 
+void InstallSceneStreamingHooks(Context& c) noexcept {
+    InstallHook(c, c.hookSceneUpdate, c.bindings.addrSceneUpdate,
+                reinterpret_cast<void*>(&DetourSceneUpdate), "camera-tools.scene-update");
+    InstallHook(c, c.hookSceneLateUpdate, c.bindings.addrSceneLateUpdate,
+                reinterpret_cast<void*>(&DetourSceneLateUpdate), "camera-tools.scene-late-update");
+}
+
 void InstallAllHooks(Context& c) noexcept {
     if (c.hooksInstalledAttempted || !c.hooks || !c.hooks->create) return;
     c.hooksInstalledAttempted = true;
-    InstallHook(c, c.hookUrpRender,       c.bindings.addrUrpRender,       reinterpret_cast<void*>(&DetourUrpRender),       "camera-tools.urp-render");
+    InstallHook(c, c.hookRenderCameraStack, c.bindings.addrRenderCameraStack, reinterpret_cast<void*>(&DetourRenderCameraStack), "camera-tools.render-camera-stack");
+    InstallHook(c, c.hookRenderSingleCamera, c.bindings.addrRenderSingleCamera, reinterpret_cast<void*>(&DetourRenderSingleCamera), "camera-tools.render-single-camera");
+    InstallSceneStreamingHooks(c);
     InstallHook(c, c.hookInputMovement,   c.bindings.addrInputMovement,   reinterpret_cast<void*>(&DetourInputMovement),   "camera-tools.input-movement");
     InstallHook(c, c.hookInputJump,       c.bindings.addrInputJump,       reinterpret_cast<void*>(&DetourInputJump),       "camera-tools.input-jump");
     InstallHook(c, c.hookInputEvade,      c.bindings.addrInputEvade,      reinterpret_cast<void*>(&DetourInputEvade),      "camera-tools.input-evade");
@@ -677,7 +783,10 @@ void InstallAllHooks(Context& c) noexcept {
 }
 
 void ReleaseAllHooks(Context& c) noexcept {
-    ReleaseHook(c, c.hookUrpRender);
+    ReleaseHook(c, c.hookSceneUpdate);
+    ReleaseHook(c, c.hookSceneLateUpdate);
+    ReleaseHook(c, c.hookRenderCameraStack);
+    ReleaseHook(c, c.hookRenderSingleCamera);
     ReleaseHook(c, c.hookInputMovement);
     ReleaseHook(c, c.hookInputJump);
     ReleaseHook(c, c.hookInputEvade);
@@ -781,9 +890,9 @@ CabbirdStatusV1 CABBIRD_CALL GameTickRuntime(void* raw, const CabbirdIl2CppApiV1
             c.bindings.EnsureNativeDirectVerified(rt, cam, camTf);
         }
 
-        // Fallback path when URP render hook or direct native path is inactive.
-        const bool urpActive = c.hookUrpRender.installed &&
-                               c.urpRenderObserved.load(std::memory_order_relaxed) &&
+        // Fallback path when camera render hooks or direct native calls are inactive.
+        const bool urpActive = (c.hookRenderCameraStack.installed || c.hookRenderSingleCamera.installed) &&
+                               c.cameraRenderObserved.load(std::memory_order_relaxed) &&
                                c.bindings.nativeDirectVerified;
         if (!urpActive && cam && camTf) {
             UnityVec3 pos{};
@@ -841,6 +950,18 @@ CabbirdStatusV1 CABBIRD_CALL GameTickRuntime(void* raw, const CabbirdIl2CppApiV1
         const bool freeNow = c.freeCamera.load(std::memory_order_relaxed);
         const bool followNow = c.lodFollow.load(std::memory_order_relaxed);
         const auto now = std::chrono::steady_clock::now();
+        if (freeNow && followNow && !c.bindings.SceneStreamingReady() && now >= c.nextSceneBindAttempt) {
+            c.nextSceneBindAttempt = now + std::chrono::seconds(2);
+            c.bindings.bindDiagnostics.clear();
+            if (!c.bindings.BindSceneStreaming(c.metadata, rt)) {
+                const std::array<std::string_view, 1> args{c.bindings.bindDiagnostics};
+                LogOnceText(c, 1U << 8, c.text.Format("log.bind_detail",
+                    "Camera Tools: runtime binding diagnostic ({0}).", args));
+            }
+            InstallSceneStreamingHooks(c);
+        }
+        bool followAvailable = c.bindings.SceneStreamingReady() &&
+                               c.hookSceneUpdate.installed && c.hookSceneLateUpdate.installed;
         if (freeNow && followNow && c.freeCamInitialized && c.bindings.aoiReady) {
             const double elapsed = c.hasLastAoiPos
                                        ? std::chrono::duration<double>(now - c.lastAoiUpdate).count()
@@ -851,16 +972,21 @@ CabbirdStatusV1 CABBIRD_CALL GameTickRuntime(void* raw, const CabbirdIl2CppApiV1
                     c.hasLastAoiPos = true;
                     c.lastAoiUpdate = now;
                     c.aoiModifiedByFreeCam = true;
+                } else {
+                    followAvailable = false;
+                    LogOnceText(c, 1U << 9, c.text.Text("log.scene_follow",
+                        "Camera Tools: scene loading could not be moved to the camera position."));
                 }
             }
         } else if (c.aoiModifiedByFreeCam && c.bindings.aoiReady) {
-            if (work.playerLive && work.playerPos.IsFinite()) {
-                c.bindings.UpdateAoiPosition(rt, work.playerPos);
+            if (work.playerLive && work.playerPos.IsFinite() &&
+                c.bindings.UpdateAoiPosition(rt, work.playerPos)) {
+                c.aoiModifiedByFreeCam = false;
+                c.hasLastAoiPos = false;
             }
-            c.aoiModifiedByFreeCam = false;
-            c.hasLastAoiPos = false;
         }
 
+        if (freeNow && followNow && !followAvailable) return Status(CABBIRD_STATUS_V1_UNAVAILABLE);
         return Ok();
     } catch (...) {
         return Status(CABBIRD_STATUS_V1_FAILED);

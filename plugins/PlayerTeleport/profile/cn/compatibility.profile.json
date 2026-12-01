@@ -1,5 +1,4 @@
 {
-  "$schema": "https://cabbird.dev/schemas/plugin-profile.schema.json",
   "schemaVersion": 1,
   "game": "ap",
   "module": "GameAssembly.dll",

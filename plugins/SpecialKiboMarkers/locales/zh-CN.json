@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "messages": {
+    "window.title": "特殊奇波标记",
+    "plugin.description": "无视距离同时显示多个特殊奇波的原生引导图标",
+    "log.binding": "特殊奇波标记：游戏标记元数据不可用或不兼容",
+    "log.apply": "特殊奇波标记：无法更新原生标记范围",
+    "log.restore": "特殊奇波标记：无法恢复原生标记范围"
+  }
+}

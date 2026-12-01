@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cabbird::launcher {
@@ -15,11 +16,14 @@ namespace cabbird::launcher {
 enum class AzurPromiliaClient : std::uint8_t {
     MainlandChina,
     Global,
+    Japan,
 };
 
 struct LauncherClientConfiguration final {
     std::filesystem::path game_directory;
     std::filesystem::path launcher_executable;
+    // Japan only, for this session; a cached path does not establish approval.
+    bool launcher_executable_approved{};
 };
 
 struct LauncherThemeArtwork final {
@@ -60,13 +64,30 @@ struct LauncherConfiguration final {
     int frame_rate_limit{kLauncherDefaultFrameRate};
     LauncherClientConfiguration mainland_china;
     LauncherClientConfiguration global;
+    LauncherClientConfiguration japan;
+
+    [[nodiscard]] LauncherClientConfiguration& For(const AzurPromiliaClient client) noexcept {
+        switch (client) {
+        case AzurPromiliaClient::Global: return global;
+        case AzurPromiliaClient::Japan: return japan;
+        default: return mainland_china;
+        }
+    }
+
+    [[nodiscard]] const LauncherClientConfiguration& For(const AzurPromiliaClient client) const noexcept {
+        switch (client) {
+        case AzurPromiliaClient::Global: return global;
+        case AzurPromiliaClient::Japan: return japan;
+        default: return mainland_china;
+        }
+    }
 
     [[nodiscard]] LauncherClientConfiguration& Selected() noexcept {
-        return selected_client == AzurPromiliaClient::Global ? global : mainland_china;
+        return For(selected_client);
     }
 
     [[nodiscard]] const LauncherClientConfiguration& Selected() const noexcept {
-        return selected_client == AzurPromiliaClient::Global ? global : mainland_china;
+        return For(selected_client);
     }
 };
 
@@ -103,7 +124,9 @@ struct LauncherDiscoveryOptions final {
     const LauncherConfiguration& configuration) noexcept;
 
 [[nodiscard]] bool IsAzurPromiliaGameDirectory(
-    const std::filesystem::path& directory) noexcept;
+    const std::filesystem::path& directory, AzurPromiliaClient client) noexcept;
+[[nodiscard]] std::wstring_view GameExecutableName(AzurPromiliaClient client) noexcept;
+[[nodiscard]] std::wstring_view LauncherExecutableName(AzurPromiliaClient client) noexcept;
 [[nodiscard]] bool IsAzurPromiliaLauncherExecutable(
     const std::filesystem::path& executable, AzurPromiliaClient client) noexcept;
 [[nodiscard]] LauncherClientConfiguration DiscoverLauncherConfiguration(

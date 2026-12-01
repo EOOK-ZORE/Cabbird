@@ -1,0 +1,759 @@
+{
+  "schemaVersion": 1,
+  "game": "ap",
+  "module": "GameAssembly.dll",
+  "section": "il2cpp",
+  "contract": "collectibles-current-map-v1",
+  "layout": {
+    "receiptResponseList": 32,
+    "receiptListItems": 16,
+    "receiptListSize": 24,
+    "receiptEntryObject": 32,
+    "receiptEntryRewards": 48,
+    "receiptObjectId": 32,
+    "receiptObjectComplete": 42,
+    "receiptRewardsList": 32,
+    "receiptItemAmount": 40,
+    "receiptNullableValue": 4,
+    "receiptNullableBoolValue": 1,
+    "receiptNullableHas": 0,
+    "receiptArrayData": 32,
+    "receiptNullableIntSize": 8,
+    "receiptNullableBoolSize": 2
+  },
+  "symbols": [
+    {
+      "name": "objectsByType",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 10 4C 89 44 24 18 57 48 83 EC 20 80 3D 75 A7 41 0D 00 8B FA",
+          "values": {
+            "rva": 71157680
+          }
+        }
+      ]
+    },
+    {
+      "name": "createPosition",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 48 8D 6C 24 A9 48 81 EC",
+          "values": {
+            "rva": 70308800
+          }
+        }
+      ]
+    },
+    {
+      "name": "completion",
+      "candidates": [
+        {
+          "entry": "48 89 74 24 10 4C 89 44 24 18 57 48 83 EC 20 80 3D B5 39 40 0D 00 8B F2",
+          "values": {
+            "rva": 71251504
+          }
+        }
+      ]
+    },
+    {
+      "name": "triggerButton",
+      "candidates": [
+        {
+          "entry": "48 89 74 24 10 57 48 83 EC 20 80 3D C2 41 47 0D 00 8B FA 48 8B F1 75 2B",
+          "values": {
+            "rva": 70788928
+          }
+        }
+      ]
+    },
+    {
+      "name": "directChest",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 08 57 48 83 EC 70 80 3D 37 7E 4F 0D 00 8B FA 48 8B D9 75 13",
+          "values": {
+            "rva": 70248160
+          }
+        }
+      ]
+    },
+    {
+      "name": "completeChest",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 18 57 48 81 EC 80 00 00 00 80 3D 87 37 4B 0D 00 8B FA 48 8B",
+          "values": {
+            "rva": 70528880
+          }
+        }
+      ]
+    },
+    {
+      "name": "mapRow",
+      "candidates": [
+        {
+          "entry": "4C 89 4C 24 20 53 55 56 48 83 EC 50 80 3D 1E 26 7C 0D 00 41 8B F0 8B EA",
+          "values": {
+            "rva": 67301216
+          }
+        }
+      ]
+    },
+    {
+      "name": "mapSpawner",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 7F FD 7B 0D 00 48 8B D9 75 1F 48 8D 0D 6F 62 04",
+          "values": {
+            "rva": 67311552
+          }
+        }
+      ]
+    },
+    {
+      "name": "collectId",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 53 17 5C 0D 00 48 8B D9 75 37 48 8D 0D 8F 24 DF",
+          "values": {
+            "rva": 69418672
+          }
+        }
+      ]
+    },
+    {
+      "name": "collectType",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 55 13 5C 0D 00 48 8B D9 75 37 48 8D 0D 8F 20 DF",
+          "values": {
+            "rva": 69419696
+          }
+        }
+      ]
+    },
+    {
+      "name": "collectName",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 4B 15 5C 0D 00 48 8B D9 75 4F 48 8D 0D 4F A5 ED",
+          "values": {
+            "rva": 69419200
+          }
+        }
+      ]
+    },
+    {
+      "name": "collectSpawners",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 4D 14 5C 0D 00 48 8B D9 75 43 48 8D 0D 4F A4 ED",
+          "values": {
+            "rva": 69419456
+          }
+        }
+      ]
+    },
+    {
+      "name": "categoryId",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D B3 1C 5C 0D 00 48 8B D9 75 37 48 8D 0D B7 46 DF",
+          "values": {
+            "rva": 69417312
+          }
+        }
+      ]
+    },
+    {
+      "name": "categoryName",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 05 1C 5C 0D 00 48 8B D9 75 4F 48 8D 0D FF AB ED",
+          "values": {
+            "rva": 69417488
+          }
+        }
+      ]
+    },
+    {
+      "name": "categoryShow",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 0B 1B 5C 0D 00 48 8B D9 75 37 48 8D 0D 07 45 DF",
+          "values": {
+            "rva": 69417744
+          }
+        }
+      ]
+    },
+    {
+      "name": "langValue",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 7B 19 3B 0F 00 48 8B D9 75 1F 48 8D 0D E7 97 C8",
+          "values": {
+            "rva": 37913824
+          }
+        }
+      ]
+    },
+    {
+      "name": "tableReady",
+      "candidates": [
+        {
+          "entry": "48 83 EC 28 80 3D 85 EF 75 0C 00 75 1F 48 8D 0D 6C AA 28 0C E8 97 18 11",
+          "values": {
+            "rva": 84550032
+          }
+        }
+      ]
+    },
+    {
+      "name": "updateArrivalAoi",
+      "candidates": [
+        {
+          "entry": "48 89 74 24 10 57 48 83 EC 40 80 3D A3 28 47 0B 00 48 8B F2 48 8B F9 75",
+          "values": {
+            "rva": 104458704
+          }
+        }
+      ]
+    },
+    {
+      "name": "nativeChestClick",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D 5A CC 49 0D 00 8B FA 48 8B D9 75 13",
+          "values": {
+            "rva": 70622032
+          }
+        }
+      ]
+    },
+    {
+      "name": "nativePuzzleFinish",
+      "candidates": [
+        {
+          "entry": "40 53 41 57 48 83 EC 58 80 3D 0D CA 81 0C 00 4C 8B FA 48 8B D9 75 73 48",
+          "values": {
+            "rva": 83771088
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptResponse",
+      "candidates": [
+        {
+          "entry": "4C 89 4C 24 20 53 57 41 56 48 81 EC A0 00 00 00 80 3D 03 D4 45 0D 00 49",
+          "values": {
+            "rva": 70883344,
+            "proofSpan": 256,
+            "proofParts": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptObjectIdGetter",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 60 DC C6 0A 00 48 8B D9 75 1F 48 8D 0D 97 94 4C",
+          "values": {
+            "rva": 112898480,
+            "proofSpan": 96,
+            "proofParts": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptObjectCompleteGetter",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D FA DE C6 0A 00 48 8B D9 75 1F 48 8D 0D 2F DD 73",
+          "values": {
+            "rva": 112897824,
+            "proofSpan": 96,
+            "proofParts": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptEntryObjectGetter",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 16 42 C3 0A 00 48 8B D9 75 13 48 8D 0D 7F A1 40",
+          "values": {
+            "rva": 113135824,
+            "proofSpan": 80,
+            "proofParts": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptEntryRewardsGetter",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D DA 40 C3 0A 00 48 8B D9 75 13 48 8D 0D CF AB 40",
+          "values": {
+            "rva": 113136144,
+            "proofSpan": 80,
+            "proofParts": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptRewardsGetter",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 59 A1 A8 0A 00 48 8B D9 75 13 48 8D 0D 97 DD 26",
+          "values": {
+            "rva": 114891856,
+            "proofSpan": 80,
+            "proofParts": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptAmountGetter",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 5A 82 AB 0A 00 48 8B D9 75 1F 48 8D 0D E7 DE 2F",
+          "values": {
+            "rva": 114702832,
+            "proofSpan": 96,
+            "proofParts": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "nativeLegacyPuzzleFinish",
+      "candidates": [
+        {
+          "entry": "4C 89 44 24 18 53 57 48 83 EC 58 80 3D DA 43 85 0C 00 48 8B DA 48 8B F9",
+          "values": {
+            "rva": 83542576
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptCollectionWitness",
+      "candidates": [
+        {
+          "entry": "04 48 8B 7F 20 48 85 FF 0F 84 38 02 00 00 48 89 B4 24 C8 00 00 00 48 89",
+          "values": {
+            "rva": 70883600,
+            "proofSpan": 192,
+            "proofParts": 4,
+            "ownerOffset": 256
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptResponse.part1",
+      "candidates": [
+        {
+          "entry": "0C 8E EC 0C E8 F7 A1 E1 FC 48 8D 0D C8 93 EC 0C E8 EB A1 E1 FC 48 8D 0D",
+          "values": {
+            "rva": 70883392,
+            "proofOffset": 48
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptResponse.part2",
+      "candidates": [
+        {
+          "entry": "40 53 20 74 1A 4C 8B C8 4C 8B C3 8B D7 49 8B CE 48 81 C4 A0 00 00 00 41",
+          "values": {
+            "rva": 70883440,
+            "proofOffset": 96
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptResponse.part3",
+      "candidates": [
+        {
+          "entry": "8B 03 0F B6 82 30 01 00 00 41 38 80 30 01 00 00 72 15 0F B6 C8 49 8B 80",
+          "values": {
+            "rva": 70883488,
+            "proofOffset": 144
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptResponse.part4",
+      "candidates": [
+        {
+          "entry": "FB 48 85 FF 0F 84 7C 02 00 00 80 3D 04 D4 45 0D 00 75 13 48 8D 0D 66 22",
+          "values": {
+            "rva": 70883536,
+            "proofOffset": 192
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptObjectIdGetter.part1",
+      "candidates": [
+        {
+          "entry": "01 48 8B 15 70 B6 71 0A F6 42 53 20 74 0F 48 8B 42 60 48 8B CB 48 83 C4",
+          "values": {
+            "rva": 112898528,
+            "proofOffset": 48
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptObjectCompleteGetter.part1",
+      "candidates": [
+        {
+          "entry": "01 48 8B 15 88 90 71 0A F6 42 53 20 74 0F 48 8B 42 60 48 8B CB 48 83 C4",
+          "values": {
+            "rva": 112897872,
+            "proofOffset": 48
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptEntryObjectGetter.part1",
+      "candidates": [
+        {
+          "entry": "74 0F 48 8B 42 60 48 8B CB 48 83 C4 20 5B 48 FF E0 48 8B 43 20 48 83 C4",
+          "values": {
+            "rva": 113135872,
+            "proofOffset": 48
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptEntryRewardsGetter.part1",
+      "candidates": [
+        {
+          "entry": "74 0F 48 8B 42 60 48 8B CB 48 83 C4 20 5B 48 FF E0 48 8B 43 30 48 83 C4",
+          "values": {
+            "rva": 113136192,
+            "proofOffset": 48
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptRewardsGetter.part1",
+      "candidates": [
+        {
+          "entry": "74 0F 48 8B 42 60 48 8B CB 48 83 C4 20 5B 48 FF E0 48 8B 43 20 48 83 C4",
+          "values": {
+            "rva": 114891904,
+            "proofOffset": 48
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptAmountGetter.part1",
+      "candidates": [
+        {
+          "entry": "01 48 8B 15 C8 DE 2F 0A F6 42 53 20 74 0F 48 8B 42 60 48 8B CB 48 83 C4",
+          "values": {
+            "rva": 114702880,
+            "proofOffset": 48
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptCollectionWitness.part1",
+      "candidates": [
+        {
+          "entry": "00 00 4C 89 BC 24 90 00 00 00 0F 29 B4 24 80 00 00 00 0F 29 7C 24 70 3B",
+          "values": {
+            "rva": 70883648,
+            "proofOffset": 48
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptCollectionWitness.part2",
+      "candidates": [
+        {
+          "entry": "48 85 C0 0F 84 E9 01 00 00 80 3D 66 D3 45 0D 00 75 13 48 8D 0D 6F 64 C5",
+          "values": {
+            "rva": 70883696,
+            "proofOffset": 96
+          }
+        }
+      ]
+    },
+    {
+      "name": "receiptCollectionWitness.part3",
+      "candidates": [
+        {
+          "entry": "74 0E 48 8B 42 60 48 8B CB FF D0 48 8B E8 EB 04 48 8B 6B 30 33 D2 48 8B",
+          "values": {
+            "rva": 70883744,
+            "proofOffset": 144
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleReadyOutput",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 10 4C 89 44 24 18 56 48 83 EC 70 80 3D 2D C9 6A 0F 00 48 8B",
+          "values": {
+            "rva": 34779168
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateInput",
+      "candidates": [
+        {
+          "entry": "4C 89 44 24 18 55 53 57 48 8B EC 48 83 EC 50 80 3D DD 09 91 0C 00 48 8B",
+          "values": {
+            "rva": 82769280
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute",
+      "candidates": [
+        {
+          "entry": "A4 6B 8C FC EB 0A 33 D2 48 8B C8 E8 58 C4 55 01 84 C0 0F 85 B9 02 00 00",
+          "values": {
+            "rva": 82769624,
+            "proofSpan": 734,
+            "proofParts": 15,
+            "ownerOffset": 344
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part1",
+      "candidates": [
+        {
+          "entry": "8C 3B 0C E8 30 43 2C FC 48 8D 0D 51 E4 2E 0C E8 24 43 2C FC C6 05 52 08",
+          "values": {
+            "rva": 82769672,
+            "proofOffset": 48
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part2",
+      "candidates": [
+        {
+          "entry": "D0 E9 C8 00 00 00 48 8B 13 48 C7 45 30 00 00 00 00 48 8B 82 28 02 00 00",
+          "values": {
+            "rva": 82769720,
+            "proofOffset": 96
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part3",
+      "candidates": [
+        {
+          "entry": "48 8B F0 48 85 C0 75 5E 48 8B 8B A0 00 00 00 48 85 C9 0F 84 41 02 00 00",
+          "values": {
+            "rva": 82769768,
+            "proofOffset": 144
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part4",
+      "candidates": [
+        {
+          "entry": "28 02 00 00 48 8B 92 30 02 00 00 41 FF D0 48 8B 0D 9B 8B 3B 0C 4C 8B F0",
+          "values": {
+            "rva": 82769816,
+            "proofOffset": 192
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part5",
+      "candidates": [
+        {
+          "entry": "B4 6A 8C FC EB 38 80 3D 3B 6A 8E 0C 00 75 13 48 8D 0D 2A 12 33 0C E8 5D",
+          "values": {
+            "rva": 82769864,
+            "proofOffset": 240
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part6",
+      "candidates": [
+        {
+          "entry": "8B 42 60 48 8B CE FF D0 EB 04 0F B6 46 50 84 C0 0F 85 8F 01 00 00 38 05",
+          "values": {
+            "rva": 82769912,
+            "proofOffset": 288
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part7",
+      "candidates": [
+        {
+          "entry": "0C E8 12 42 2C FC 48 8D 0D 63 5C 29 0C E8 06 42 2C FC 48 8D 0D 8F 07 37",
+          "values": {
+            "rva": 82769960,
+            "proofOffset": 336
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part8",
+      "candidates": [
+        {
+          "entry": "F6 40 53 20 0F 84 B2 00 00 00 0F 10 07 49 8B 40 60 48 8D 55 D0 0F 10 4F",
+          "values": {
+            "rva": 82770008,
+            "proofOffset": 384
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part9",
+      "candidates": [
+        {
+          "entry": "79 80 BB E0 00 00 00 00 74 70 33 D2 48 8B CB E8 94 FB FF FF 8B F0 3D 00",
+          "values": {
+            "rva": 82770056,
+            "proofOffset": 432
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part10",
+      "candidates": [
+        {
+          "entry": "00 48 8B 15 D0 63 40 0C E8 BB 90 48 06 3B C6 0F 85 B7 00 00 00 48 8B 8B",
+          "values": {
+            "rva": 82770104,
+            "proofOffset": 480
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part11",
+      "candidates": [
+        {
+          "entry": "10 4F 10 0F 29 45 D0 F2 0F 10 47 20 F2 0F 11 45 F0 0F 29 4D E0 E8 1E B7",
+          "values": {
+            "rva": 82770152,
+            "proofOffset": 528
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part12",
+      "candidates": [
+        {
+          "entry": "FB FF FF 48 8B 8B E8 00 00 00 8B F0 48 85 C9 0F 84 88 00 00 00 4C 8B 05",
+          "values": {
+            "rva": 82770200,
+            "proofOffset": 576
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part13",
+      "candidates": [
+        {
+          "entry": "00 00 48 85 C9 74 66 4C 8B 05 42 5B 29 0C 8B D6 E8 E3 17 6C 04 48 8B 8B",
+          "values": {
+            "rva": 82770248,
+            "proofOffset": 624
+          }
+        }
+      ]
+    },
+    {
+      "name": "puzzleGateStateRoute.part14",
+      "candidates": [
+        {
+          "entry": "85 C0 74 39 48 8B C8 E9 59 FF FF FF 80 BB E0 00 00 00 00 0F 84 71 FF FF",
+          "values": {
+            "rva": 82770296,
+            "proofOffset": 672
+          }
+        }
+      ]
+    },
+    {
+      "name": "nativeChestAction",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D D4 8A 4A 0D 00 8B FA 48 8B D9 75 13",
+          "values": {
+            "rva": 70573216,
+            "proofSpan": 128,
+            "proofParts": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "nativeChestAction.part1",
+      "candidates": [
+        {
+          "entry": "FC 0C F6 40 53 20 74 16 4C 8B C0 8B D7 48 8B CB 48 8B 5C 24 30 48 83 C4",
+          "values": {
+            "rva": 70573264,
+            "proofOffset": 48
+          }
+        }
+      ]
+    },
+    {
+      "name": "nativeChestAction.part2",
+      "candidates": [
+        {
+          "entry": "48 8B 48 40 FF 50 18 48 8B 5C 24 30 48 83 C4 20 5F C3 CC CC CC CC CC CC",
+          "values": {
+            "rva": 70573312,
+            "proofOffset": 96
+          }
+        }
+      ]
+    }
+  ]
+}

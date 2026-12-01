@@ -4,8 +4,8 @@
   "name": "No Camera Fade",
   "author": "initcool",
   "license": "AGPL-3.0-only",
-  "version": "1.0.0",
-  "description": "Keeps the character visible on camera switches: zeros the camera distance and angle thresholds so the model is no longer faded out when the camera moves close or sweeps past.",
+  "version": "1.1.0",
+  "description": "Zeros every camera-to-character fade threshold, including the NPC and mount groups, so the model stays visible on foot and while riding.",
   "entry": "plugin.dll",
   "api": {
     "major": 1,

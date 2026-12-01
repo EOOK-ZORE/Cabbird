@@ -52,6 +52,9 @@ struct ThresholdField {
     std::uint32_t offset;
 };
 
+/// 要归零的阈值个数，与下面 fields 的初始化列表保持一致。
+constexpr int kFieldCount = 9;
+
 CabbirdStatusV1 Ok() { return cabbird::sdk::Ok(); }
 CabbirdStatusV1 Status(unsigned code) { return {code, 0, {nullptr, 0}}; }
 
@@ -79,11 +82,20 @@ struct PluginState {
     char status[192] = "waiting for game frame";
 
     // 字段偏移，绑定成功后不再变化。
-    ThresholdField fields[4] = {
+    //
+    // 四条普通阈值之外还有两组：NPC 一组（void_npc_*）与骑乘一组
+    // （*_mount）。只覆盖普通组时，骑乘状态下 Tick 仍按 _mount 阈值
+    // 判定，角色照旧淡出。
+    ThresholdField fields[kFieldCount] = {
         {"void_distance", 0},
         {"hide_distance", 0},
         {"void_start_angle", 0},
         {"void_max_angle", 0},
+        {"void_npc_distance", 0},
+        {"void_npc_radius", 0},
+        {"void_npc_angle", 0},
+        {"void_start_angle_mount", 0},
+        {"void_max_angle_mount", 0},
     };
     bool bound = false;
 
@@ -187,7 +199,7 @@ CabbirdStatusV1 CABBIRD_CALL Callback(void* user, const CabbirdIl2CppApiV1* api)
             static_cast<CabbirdIl2CppClassV1*>(job.cached_target_class)) {
             auto* bytes = static_cast<std::uint8_t*>(job.cached_instance);
             const float zero = 0.0f;
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < kFieldCount; ++i)
                 std::memcpy(bytes + job.fields[i].offset, &zero, sizeof(zero));
             job.instance = job.cached_instance;
             job.target_class = job.cached_target_class;
@@ -289,7 +301,7 @@ CabbirdStatusV1 CABBIRD_CALL Callback(void* user, const CabbirdIl2CppApiV1* api)
         if (job.instance == nullptr) job.instance = instance;
 
         auto* bytes = static_cast<std::uint8_t*>(instance);
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < kFieldCount; ++i)
             std::memcpy(bytes + job.fields[i].offset, &zero, sizeof(zero));
         ++job.writes;
     }
@@ -467,7 +479,7 @@ CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(
         cabbird::sdk::StringView("initcool.no-camera-fade"),
         cabbird::sdk::StringView("No Camera Fade"),
         cabbird::sdk::StringView("initcool"),
-        cabbird::sdk::StringView("1.0.0"),
+        cabbird::sdk::StringView("1.1.0"),
         Load, Start, Stop, Unload, Update, Draw};
     return Ok();
 }

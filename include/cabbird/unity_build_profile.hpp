@@ -25,7 +25,7 @@
  * hardcoded table becomes a safety net that is expected to go unused, rather than the
  * mechanism the framework depends on.
  *
- * The table lives in `profiles/unity-build-profiles.json` next to the runtime, keyed by
+ * The table lives in `profiles/<cn|global>/unity-build-profiles.json` next to the runtime, keyed by
  * build id, so adding a game build is a data edit.
  */
 
@@ -78,12 +78,14 @@ public:
         bool is_static{};
     };
 
-    // Parses the profile document.  Does not touch the game; resolution is per call.
+    // Parses the document and selects a build by verified frame-entry bytes when
+    // its module is loaded. No managed calls are made during bootstrap.
     [[nodiscard]] static UnityBuildProfile LoadFromFile(
         const std::filesystem::path& path, std::string* error);
 
-    // Select an explicit build id from the document. With no preference, the first
-    // listed profile is the package default. Entries retain their declared priority.
+    // Select an explicit build id. Without a preference, use the first build with
+    // a verified unity.playerloop.dispatch entry, or the first listed profile
+    // when no build matches (including offline use). Resolution still validates it.
     [[nodiscard]] static UnityBuildProfile Select(
         const std::filesystem::path& path, std::string_view preferred_id, std::string* error);
 
@@ -136,9 +138,11 @@ private:
     std::vector<Entry> entries_;
 };
 
-// The path a host should look in: `<runtime_root>/profiles/unity-build-profiles.json`.
+// Package default (CN), and client selection by executable frame-entry evidence.
 [[nodiscard]] std::filesystem::path DefaultUnityBuildProfilePath(
     const std::filesystem::path& runtime_root);
+[[nodiscard]] std::filesystem::path MatchingUnityBuildProfilePath(
+    const std::filesystem::path& runtime_root, std::string* error);
 
 }  // namespace cabbird
 

@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cwctype>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -44,6 +45,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -230,6 +232,50 @@ void LogDiagnosticsSummaryFailure(
         thread_domain);
 }
 
+// Whether this client's protection refuses an overlay that hooks inside the game process.
+//
+// The Japan client terminates the process when the embedded (in-process swapchain) platform
+// starts, while the same image runs embedded on the other clients, so the region is a property
+// of the client and not of the user's configuration.  This is the composition root's decision
+// to make: the runtime kernel stays game-agnostic, and `[Platform] Embedded` keeps deciding for
+// every client that does not appear here.  Remove the entry once embedded mode works there.
+constexpr std::wstring_view kJapaneseGameExecutable = L"AzurPromiliaJP.exe";
+
+bool SameFileName(const std::wstring_view left, const std::wstring_view right) noexcept {
+    // Windows compares file names case-insensitively; the game is installed under whatever
+    // case the shell or an upgrade left behind.
+    if (left.size() != right.size()) return false;
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        if (std::towlower(left[index]) != std::towlower(right[index])) return false;
+    }
+    return true;
+}
+
+bool GameClientRefusesEmbeddedOverlay(HMODULE game_module) noexcept {
+    try {
+        // GetModuleFileNameW reports truncation by returning the buffer size, so grow on the
+        // heap until the whole path fits instead of reserving 32 KiB of stack for it.
+        std::wstring path(MAX_PATH, L'\0');
+        for (;;) {
+            const DWORD length = GetModuleFileNameW(
+                game_module, path.data(), static_cast<DWORD>(path.size()));
+            if (length == 0) return false;
+            if (static_cast<std::size_t>(length) < path.size()) {
+                path.resize(length);
+                break;
+            }
+            if (path.size() >= 32768) return false;
+            path.resize((std::min)(path.size() * 2, std::size_t{32768}));
+        }
+        const auto separator = path.find_last_of(L"\\/");
+        const std::wstring_view name = std::wstring_view(path).substr(
+            separator == std::wstring::npos ? 0 : separator + 1);
+        return SameFileName(name, kJapaneseGameExecutable);
+    } catch (...) {
+        return false;
+    }
+}
+
 DWORD InitializeCore(const std::shared_ptr<CoreContext>& context, std::stop_token stop_token) {
     if (stop_token.stop_requested()) return ERROR_CANCELLED;
 
@@ -296,6 +342,12 @@ DWORD InitializeCore(const std::shared_ptr<CoreContext>& context, std::stop_toke
         RuntimeLog(
             context, cabbird::LogLevel::Warning, "config.invalid_value",
             "config_key=" + diagnostic.key + " reason=" + diagnostic.message);
+    }
+    if (context->config.platform_embedded && GameClientRefusesEmbeddedOverlay(context->game_module)) {
+        context->config.platform_embedded = false;
+        RuntimeLog(
+            context, cabbird::LogLevel::Warning, "platform.embedded_unsupported",
+            "platform_embedded=disabled reason=this game client runs the overlay in its own window");
     }
     const auto locale = cabbird::ResolveUserLocale(context->config.platform_language);
     if (locale.system_query_failed) {
@@ -912,6 +964,11 @@ DWORD PreparePluginHost(
                 }
             });
         plugins->SetTranslator(context->translator);
+        const auto profile_adapter = context->profile_runtime ? context->profile_runtime->Adapter() : nullptr;
+        if (profile_adapter && profile_adapter->Started()) {
+            const auto evidence = context->profile_runtime->Evidence();
+            plugins->SetProfileVariant(evidence.unity_profile_path.parent_path().filename().string());
+        }
         if (context->telemetry) {
             plugins->SetUsageObserver([session = context->session, telemetry = context->telemetry](
                 std::vector<unitymem::PluginUsageObservation> observations) {

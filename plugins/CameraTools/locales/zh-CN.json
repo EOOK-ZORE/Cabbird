@@ -25,6 +25,8 @@
     "action.teleport": "传送到相机位置",
     "log.bind": "相机工具：游戏相机运行时绑定尚未就绪",
     "log.bind_detail": "相机工具：运行时绑定诊断（{0}）",
+    "log.hook_install": "相机工具：无法安装 Hook {0}（状态 {1}：{2}）",
+    "log.scene_follow": "相机工具：无法将场景加载中心移到相机位置",
     "log.save": "相机工具：无法排队保存设置",
     "log.settings": "相机工具：已保存的设置无效，已恢复默认值",
     "log.hotkey": "相机工具：快捷键回调执行失败",

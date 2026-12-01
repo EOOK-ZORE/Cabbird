@@ -16,6 +16,13 @@ set(CABBIRD_IMGUI_WIN32_SOURCES
     "${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp"
 )
 
+# The DX11 backend compiles its shaders with D3DCompile at device-object creation. Renaming the
+# call keeps the core image free of a d3dcompiler_47 import, which clients whose anti-cheat
+# refuses that module (the Japan client) cannot satisfy; imgui_shader_shim.cpp supplies the
+# ahead-of-time blobs. See src/render/dx11/shaders/imgui_dx11.hlsl.
+set_source_files_properties("${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp"
+    PROPERTIES COMPILE_DEFINITIONS "D3DCompile=CabbirdImguiD3DCompile")
+
 add_library(cabbird_imgui STATIC ${CABBIRD_IMGUI_CORE_SOURCES})
 target_include_directories(cabbird_imgui PUBLIC "${imgui_SOURCE_DIR}")
 target_compile_definitions(cabbird_imgui PUBLIC ${CABBIRD_DEFS})
@@ -38,7 +45,10 @@ target_compile_options(cabbird_ui PRIVATE /W3 /EHsc)
 target_link_libraries(cabbird_ui PUBLIC cabbird_imgui d3d11 dxgi)
 set_source_files_properties(
     src/render/dx11/shaders/glass_pass.hlsl src/render/dx11/shaders/glass_surface.hlsl
+    src/render/dx11/shaders/imgui_dx11.hlsl
     PROPERTIES HEADER_FILE_ONLY TRUE)
+# The generated ImGui blobs (`kImguiDx11Vs`/`kImguiDx11Ps`) are produced for this target;
+# cabbird_core includes them through the link dependency on cabbird_ui, so they are mounted once.
 
 add_library(cabbird_runtime STATIC
     src/runtime/dispatcher.cpp
@@ -66,6 +76,7 @@ set(CABBIRD_CORE_SOURCES
     src/render/dx11/embedded_renderer.cpp
     src/render/dx11/embedded_input.cpp
     src/render/dx11/embedded_ui_resource_render_backend.cpp
+    src/render/dx11/imgui_shader_shim.cpp
     src/ui/embedded_ui.cpp
 
     ${CABBIRD_IMGUI_DX11_SOURCES}
@@ -75,6 +86,9 @@ set(CABBIRD_CORE_SOURCES
 )
 
 add_library(cabbird_core STATIC ${CABBIRD_CORE_SOURCES})
+# imgui_shader_shim.cpp includes the AOT blobs that cabbird_ui generates; keep the compile of
+# this target behind that generation and mount each generated header only once.
+add_dependencies(cabbird_core cabbird_ui)
 
 target_include_directories(cabbird_core PUBLIC
     include

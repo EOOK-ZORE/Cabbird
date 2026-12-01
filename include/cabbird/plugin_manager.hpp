@@ -198,6 +198,8 @@ public:
     // cancellation closes an owner/generation that may later be retried.
     void SetGenerationInitializer(
         std::function<bool(std::string_view, std::uint64_t)> initializer);
+    // Set before LoadAll; copied into each immutable package generation context.
+    void SetProfileVariant(std::string variant);
     // Set before LoadAll; coalesces successful starts and active plugins once a minute
     // The observer runs in serialized maintenance and must only enqueue work
     void SetUsageObserver(std::function<void(std::vector<PluginUsageObservation>)> observer);
@@ -387,6 +389,7 @@ private:
     std::unordered_map<std::string, std::chrono::system_clock::time_point> pending_usage_;
     std::chrono::steady_clock::time_point last_usage_observation_{};
     std::function<bool(std::string_view, std::uint64_t)> generation_initializer_;
+    std::string profile_variant_;
     mutable std::mutex stop_diagnostics_mutex_;
     std::vector<PluginStopDiagnostic> stop_diagnostics_;
 };

@@ -52,7 +52,7 @@ struct UnityProfileMethodEvidence {
  *
  * THERE IS ONE KIND OF PROFILE HERE, AND THIS STRUCT IS ALL OF IT.
  *
- * `unity_*` is CABBIRD's: the `profiles/unity-build-profiles.json` document the frame clock
+ * `unity_*` is CABBIRD's: the `profiles/<cn|global>/unity-build-profiles.json` document the frame clock
  * binds against, plus the binding result for every method it declares.  Unity methods are
  * resolved through IL2CPP metadata (or a prologue-verified RVA), not by pattern scanning --
  * see unity_build_profile.hpp -- so this is the layer that can report a real build id, a real

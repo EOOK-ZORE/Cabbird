@@ -142,6 +142,7 @@ foreach ($name in $Plugin) {
         $key = $property.Name
         if ($key -cnotmatch '\A[a-z0-9._-]{1,255}\z') { Write-Host "  非法 key: $key"; $ok = $false; continue }
         if ($property.Value -isnot [string] -or $property.Value.Length -eq 0) { Write-Host "  消息为空或非字符串: $key"; $ok = $false; continue }
+        if ($property.Value.Contains([char]0x3002)) { Write-Host "  文案禁止中文句号: $key"; $ok = $false }
         if (-not (Test-Format $property.Value)) { Write-Host "  花括号未转义: $key"; $ok = $false; continue }
         $bytes = [Text.Encoding]::UTF8.GetByteCount($property.Value)
         if ($bytes -gt 65536) { Write-Host "  消息超过 64 KiB，超出 Localizer 上限: $key = $bytes"; $ok = $false } elseif ($bytes -gt $inline) { Write-Host "  提示: $key 超过 $inline 字节（走两段式缓冲，功能正常）" }

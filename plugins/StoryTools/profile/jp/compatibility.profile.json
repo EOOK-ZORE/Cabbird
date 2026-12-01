@@ -1,0 +1,233 @@
+{
+  "schemaVersion": 1,
+  "game": "ap",
+  "module": "GameAssembly.dll",
+  "section": "il2cpp",
+  "contract": "story-tools-v2",
+  "layout": {
+    "sectionPaused": 280,
+    "sectionAudioPaused": 281,
+    "sectionDestroyed": 312,
+    "nativeSpeedMaximumExclusive": 10,
+    "nativeSpeedMaximumRva": 225398248,
+    "sectionInitialized": 564,
+    "pageBranchOpen": 696,
+    "pagePaused": 416
+  },
+  "symbols": [
+    {
+      "name": "skipPermission",
+      "candidates": [
+        {
+          "entry": "48 83 EC 28 80 3D 91 CD 7A 0B 00 75 13 48 8D 0D 74 AB 34 0B E8 77 1D 15",
+          "values": {
+            "rva": 101063856
+          }
+        }
+      ]
+    },
+    {
+      "name": "pageCanSkip",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 37 1F C8 0C 00 48 8B D9 75 13 48 8D 0D 27 25 52",
+          "values": {
+            "rva": 79146816
+          }
+        }
+      ]
+    },
+    {
+      "name": "pageCanSkipToPermission",
+      "candidates": [
+        {
+          "entry": "48 83 EC 28 80 3D 91 CD 7A 0B 00 75 13 48 8D 0D 74 AB 34 0B E8 77 1D 15",
+          "values": {
+            "rva": 79146816
+          },
+          "callOffset": 67
+        }
+      ]
+    },
+    {
+      "name": "autoPlay",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D AE 16 7B 0B 00 48 8B D9 75 1F 48 8D 0D 4F F0 1D",
+          "values": {
+            "rva": 101045184
+          }
+        }
+      ]
+    },
+    {
+      "name": "pageCheckAuto",
+      "candidates": [
+        {
+          "entry": "40 57 48 83 EC 30 80 3D EB C6 C8 0C 00 48 8B F9 75 37 48 8D 0D 2F A8 48",
+          "values": {
+            "rva": 79103840
+          }
+        }
+      ]
+    },
+    {
+      "name": "pageCheckAutoToAutoPlay",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D AE 16 7B 0B 00 48 8B D9 75 1F 48 8D 0D 4F F0 1D",
+          "values": {
+            "rva": 79103840
+          },
+          "callOffset": 202
+        }
+      ]
+    },
+    {
+      "name": "storySpeed",
+      "candidates": [
+        {
+          "entry": "48 89 54 24 10 53 48 83 EC 20 80 3D B0 1F 7B 0B 00 48 8B D9 75 5B 48 8D",
+          "values": {
+            "rva": 101042880
+          }
+        }
+      ]
+    },
+    {
+      "name": "refreshPlaySpeed",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 30 80 3D 38 FB 79 0B 00 48 8B D9 75 13 48 8D 0D D7 46 03",
+          "values": {
+            "rva": 101117872
+          }
+        }
+      ]
+    },
+    {
+      "name": "refreshToStorySpeed",
+      "candidates": [
+        {
+          "entry": "48 89 54 24 10 53 48 83 EC 20 80 3D B0 1F 7B 0B 00 48 8B D9 75 5B 48 8D",
+          "values": {
+            "rva": 101117872
+          },
+          "callOffset": 162
+        }
+      ]
+    },
+    {
+      "name": "storyManager",
+      "candidates": [
+        {
+          "entry": "48 83 EC 28 80 3D 6A AC 4F 0B 00 75 1F 48 8D 0D 1C EB D2 0A E8 C7 D9 E9",
+          "values": {
+            "rva": 103899232
+          }
+        }
+      ]
+    },
+    {
+      "name": "storySection",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D D2 C9 7A 0B 00 48 8B D9 75 1F 48 8D 0D 6F 3D FF",
+          "values": {
+            "rva": 101064816
+          }
+        }
+      ]
+    },
+    {
+      "name": "sectionSpeed",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D B4 B8 79 0B 00 48 8B D9 75 13 48 8D 0D 07 EB 03",
+          "values": {
+            "rva": 101134880
+          }
+        }
+      ]
+    },
+    {
+      "name": "setPlaySpeed",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 20 44 88 44 24 18 F3 0F 11 4C 24 10 48 89 4C 24 08 56 57 41",
+          "values": {
+            "rva": 101126752
+          }
+        }
+      ]
+    },
+    {
+      "name": "setAudioSpeed",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 30 80 3D 43 E3 79 0B 00 48 8B D9 0F 29 74 24 20 0F 28 F1",
+          "values": {
+            "rva": 101124000
+          }
+        }
+      ]
+    },
+    {
+      "name": "refreshToSetPlaySpeed",
+      "candidates": [
+        {
+          "entry": "48 89 5C 24 20 44 88 44 24 18 F3 0F 11 4C 24 10 48 89 4C 24 08 56 57 41",
+          "values": {
+            "rva": 101117872
+          },
+          "callOffset": 202
+        }
+      ]
+    },
+    {
+      "name": "setPlaySpeedToAudio",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 30 80 3D 43 E3 79 0B 00 48 8B D9 0F 29 74 24 20 0F 28 F1",
+          "values": {
+            "rva": 101126752
+          },
+          "callOffset": 599
+        }
+      ]
+    },
+    {
+      "name": "storyPage",
+      "candidates": [
+        {
+          "entry": "48 83 EC 28 80 3D 95 1D 7B 0B 00 75 5B 48 8D 0D 8C 61 02 0B E8 37 6D 15",
+          "values": {
+            "rva": 101043440
+          }
+        }
+      ]
+    },
+    {
+      "name": "redirectSkip",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D F5 D1 7A 0B 00 48 8B D9 75 13 48 8D 0D 1F A4 34",
+          "values": {
+            "rva": 101062784
+          }
+        }
+      ]
+    },
+    {
+      "name": "skipCurrentStory",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D B2 2D C8 0C 00 48 8B D9 75 13 48 8D 0D EF F9 51",
+          "values": {
+            "rva": 79143120
+          }
+        }
+      ]
+    }
+  ]
+}

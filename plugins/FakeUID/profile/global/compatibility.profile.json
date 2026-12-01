@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "game": "ap",
+  "module": "GameAssembly.dll",
+  "section": "il2cpp",
+  "contract": "watermark-uid-v1",
+  "layout": {},
+  "symbols": [
+    {
+      "name": "refreshUidText",
+      "candidates": [
+        {
+          "entry": "48 89 54 24 10 53 48 83 EC 30 80 3D F9 90 FD 0D 00 48 8B D9 75 4F 48 8D 0D 0B 08 84 0D E8 2E 5C B3 FD 48 8D 0D B7 E5 A3 0D E8 22 5C B3 FD 48 8D 0D 8B C2 7E 0D E8 16 5C B3 FD 48 8D 0D 37 DB B5",
+          "values": {
+            "rva": 56532512
+          }
+        }
+      ]
+    },
+    {
+      "name": "displayPlayerId",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 52 63 01 0D 00 48 8B D9 75 13 48 8D 0D 6F 6B 95 0C E8 E2 08 B6 FC C6 05 3A 63 01 0D 01 48 8B 15 5C 6B 95 0C F6 42 53 20 74 0F 48 8B 42 60 48 8B CB 48 83 C4 20 5B 48 FF",
+          "values": {
+            "rva": 73134448
+          }
+        }
+      ]
+    },
+    {
+      "name": "watermarkToPlayerId",
+      "candidates": [
+        {
+          "entry": "40 53 48 83 EC 20 80 3D 52 63 01 0D 00 48 8B D9 75 13 48 8D 0D 6F 6B 95 0C E8 E2 08 B6 FC C6 05 3A 63 01 0D 01 48 8B 15 5C 6B 95 0C F6 42 53 20 74 0F 48 8B 42 60 48 8B CB 48 83 C4 20 5B 48 FF",
+          "values": {
+            "rva": 56532512
+          },
+          "callOffset": 201
+        }
+      ]
+    }
+  ]
+}

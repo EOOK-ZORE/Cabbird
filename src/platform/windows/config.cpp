@@ -98,7 +98,7 @@ AnalyzerConfig AnalyzerConfig::Load(const std::filesystem::path& path) {
     // `Profiles/Directory`, `LocalDirectory` and `ManagedDirectory` are gone with the upstream
     // BuildProfile layer they pointed at: those directories held per-game documents in a schema
     // this tree never shipped one of.  The Unity profile document lives at a fixed path
-    // (`<runtime_root>/profiles/unity-build-profiles.json`), so there is nothing to configure.
+    // (`<runtime_root>/profiles/<cn|global>/unity-build-profiles.json`), so there is nothing to configure.
     return result;
 }
 

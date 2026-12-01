@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "messages": {
+    "plugin.description": "仅将受控玩家所造成伤害的暴击随机值重置为最小值，使其必定暴击（需要本身具备一定暴击率），其他攻击者的伤害不受影响，开关状态重启后保留",
+    "window.title": "必定暴击",
+    "settings.enabled": "必定暴击",
+    "settings.reset": "重置为正常",
+    "log.missing_services": "必定暴击：所需宿主服务不可用：{0}",
+    "log.mismatch": "必定暴击：游戏元数据与兼容 Profile 不匹配",
+    "log.hook": "必定暴击：钩子安装失败",
+    "log.ready": "必定暴击：暴击钩子已安装",
+    "log.profile": "必定暴击：兼容 Profile 不可用",
+    "log.save_failed": "必定暴击设置无法排队保存",
+    "log.draw_failed": "必定暴击窗口更新失败"
+  }
+}

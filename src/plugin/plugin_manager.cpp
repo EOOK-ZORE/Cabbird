@@ -1695,6 +1695,7 @@ struct PluginServiceContext {
     std::uint64_t generation{};
     std::filesystem::path package_directory;
     std::filesystem::path profile_package_directory;
+    std::string profile_variant;
     std::filesystem::path state_directory;
     std::filesystem::path configuration_directory;
     std::shared_ptr<cabbird::PluginScope> scope;
@@ -3813,7 +3814,7 @@ CabbirdStatusV1 CABBIRD_CALL LoadProfileV1(
             return StatusV1(CABBIRD_STATUS_V1_UNAVAILABLE,
                 "profile loading requires Lifecycle or Worker");
         auto result = cabbird::LoadPluginProfile(
-            context.profile_package_directory, ServiceString(relative_path));
+            context.profile_package_directory, ServiceString(relative_path), context.profile_variant);
         if (!result) {
             LogV1(user, CABBIRD_CORE_LOG_LEVEL_V1_WARNING,
                 {result.error.data(), result.error.size()});
@@ -4702,6 +4703,10 @@ void PluginManager::SetGenerationInitializer(
     generation_initializer_ = std::move(initializer);
 }
 
+void PluginManager::SetProfileVariant(std::string variant) {
+    profile_variant_ = std::move(variant);
+}
+
 void PluginManager::SetUsageObserver(std::function<void(std::vector<PluginUsageObservation>)> observer) {
     usage_observer_ = std::move(observer);
 }
@@ -4818,6 +4823,7 @@ bool PluginManager::Activate(LoadedPlugin& plugin) {
     plugin.service_context.generation = plugin.view.generation;
     plugin.service_context.package_directory = plugin.view.package_directory;
     plugin.service_context.profile_package_directory = plugin.shadow_generation.package_root;
+    plugin.service_context.profile_variant = profile_variant_;
     plugin.service_context.state_directory = ValidPluginStateId(plugin.view.id)
         ? (root_ / L"state" / L"plugins" /
               WideUtf8(plugin.view.id.c_str())).lexically_normal()

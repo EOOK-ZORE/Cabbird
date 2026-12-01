@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "messages": {
+    "plugin.description": "通过设置 UnityEngine.Time.timeScale 缩放全局游戏速度，倍率与开关状态重启后保留",
+    "window.title": "全局速度",
+    "settings.enabled": "缩放全局速度",
+    "settings.factor": "速度倍率",
+    "settings.reset": "重置为正常",
+    "log.apply_failed": "全局速度设置时间缩放失败",
+    "log.restore_failed": "全局速度恢复正常时间缩放失败",
+    "log.save_failed": "全局速度设置无法排队保存",
+    "log.draw_failed": "全局速度窗口更新失败"
+  }
+}

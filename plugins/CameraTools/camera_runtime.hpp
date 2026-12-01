@@ -50,7 +50,7 @@ using NativeCameraGetFovFn       = float (CABBIRD_CALL*)(CabbirdIl2CppObjectV1*,
 using NativeCameraSetFovFn       = void (CABBIRD_CALL*)(CabbirdIl2CppObjectV1*, float, const CabbirdMethodInfoV1*);
 
 // Hooked game method signatures (Windows x64 IL2CPP ABI).
-using UrpRenderFn        = void (CABBIRD_CALL*)(CabbirdIl2CppObjectV1*, std::uintptr_t, CabbirdIl2CppObjectV1*, const CabbirdMethodInfoV1*);
+using UrpRenderCameraFn  = void (CABBIRD_CALL*)(std::uintptr_t, CabbirdIl2CppObjectV1*, const CabbirdMethodInfoV1*);
 using InstanceVoid0Fn    = void (CABBIRD_CALL*)(CabbirdIl2CppObjectV1*, const CabbirdMethodInfoV1*);
 using InstanceVoid1ObjFn = void (CABBIRD_CALL*)(CabbirdIl2CppObjectV1*, CabbirdIl2CppObjectV1*, const CabbirdMethodInfoV1*);
 
@@ -161,6 +161,10 @@ struct CameraBindings {
     const Method* appGetFocused{};
     const Method* worldGetAoi{};
     const Method* worldUpdateAoi{};
+    const Method* sceneUpdateMethod{};
+    const Method* sceneLateUpdateMethod{};
+    std::uintptr_t addrSceneUpdate{};
+    std::uintptr_t addrSceneLateUpdate{};
 
     // Metadata-verified direct native entries for zero-lag pre-render execution.
     struct DirectEntry {
@@ -179,7 +183,8 @@ struct CameraBindings {
     bool nativeDirectRejected{};
 
     // Hook target addresses resolved and cached from complete method metadata.
-    std::uintptr_t addrUrpRender{};
+    std::uintptr_t addrRenderCameraStack{};
+    std::uintptr_t addrRenderSingleCamera{};
     std::uintptr_t addrInputMovement{};
     std::uintptr_t addrInputJump{};
     std::uintptr_t addrInputEvade{};
@@ -187,6 +192,13 @@ struct CameraBindings {
     std::uintptr_t addrInputFlyFall{};
     std::uintptr_t addrInputFlySprint{};
     std::uintptr_t addrInputSwimSprint{};
+    const Method* inputMovementMethod{};
+    const Method* inputJumpMethod{};
+    const Method* inputEvadeMethod{};
+    const Method* inputFlyUpMethod{};
+    const Method* inputFlyFallMethod{};
+    const Method* inputFlySprintMethod{};
+    const Method* inputSwimSprintMethod{};
 
     void AppendDiag(std::string_view entry) {
         if (entry.empty()) return;
@@ -367,45 +379,85 @@ struct CameraBindings {
                             nativeGetFov.address && nativeGetFov.method &&
                             nativeSetFov.address && nativeSetFov.method;
 
-        // Pre-render URP hook resolved from runtime metadata.
+        // Wrap each camera render rather than owning the whole-frame Render hook,
+        // which can already belong to another plugin. Game cameras use the stack
+        // path; other camera types use the two-argument single-camera path.
         diag.clear();
         ResolveVerifiedMethod(metadata, rt, "UnityEngine.Rendering.Azur", "UniversalRenderPipeline",
-                              "Render", "System.Void",
+                              "RenderCameraStack", "System.Void",
                               {"UnityEngine.Rendering.ScriptableRenderContext",
-                               "System.Collections.Generic.List<UnityEngine.Camera>"},
-                              false, &addrUrpRender, &diag);
-        if (!addrUrpRender && !diag.empty()) AppendDiag(diag);
+                               "UnityEngine.Camera"},
+                              true, &addrRenderCameraStack, &diag);
+        if (!addrRenderCameraStack && !diag.empty()) AppendDiag(diag);
+        diag.clear();
+        ResolveVerifiedMethod(metadata, rt, "UnityEngine.Rendering.Azur", "UniversalRenderPipeline",
+                              "RenderSingleCameraInternal", "System.Void",
+                              {"UnityEngine.Rendering.ScriptableRenderContext",
+                               "UnityEngine.Camera"},
+                              true, &addrRenderSingleCamera, &diag);
+        if (!addrRenderSingleCamera && !diag.empty()) AppendDiag(diag);
 
         // Player movement suppression hook targets (each verified independently).
         diag.clear();
-        ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
+        inputMovementMethod = ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
                               "OnMainMovement", "System.Void", {"UnityEngine.InputSystem.InputValue"}, false, &addrInputMovement, &diag);
         if (!addrInputMovement && !diag.empty()) AppendDiag(diag);
-        ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
+        inputJumpMethod = ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
                               "OnMainJump", "System.Void", {}, false, &addrInputJump);
-        ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
+        inputEvadeMethod = ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
                               "OnMainEvade", "System.Void", {"UnityEngine.InputSystem.InputValue"}, false, &addrInputEvade);
-        ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
+        inputFlyUpMethod = ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
                               "OnMainFlyUp", "System.Void", {"UnityEngine.InputSystem.InputValue"}, false, &addrInputFlyUp);
-        ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
+        inputFlyFallMethod = ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
                               "OnMainFlyFall", "System.Void", {"UnityEngine.InputSystem.InputValue"}, false, &addrInputFlyFall);
-        ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
+        inputFlySprintMethod = ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
                               "OnMainFlySprint", "System.Void", {"UnityEngine.InputSystem.InputValue"}, false, &addrInputFlySprint);
-        ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
+        inputSwimSprintMethod = ResolveVerifiedMethod(metadata, rt, "Lens.Framework.Managers", "InputManager",
                               "OnMainSwimSprint", "System.Void", {"UnityEngine.InputSystem.InputValue"}, false, &addrInputSwimSprint);
 
-        // Scene streaming (AOI) methods.
-        worldGetAoi = ResolveVerifiedMethod(metadata, rt, "Lens.Gameplay.Modules.Azur", "AzurWorld",
-                                            "get_AOI", "Lens.Gameplay.Modules.Azur.WorldAOIMgr",
-                                            {}, true);
-        worldUpdateAoi = ResolveVerifiedMethod(metadata, rt, "Lens.Gameplay.Modules.Azur", "WorldAOIMgr",
-                                               "UpdateAOI", "System.Void", {"UnityEngine.Vector3"},
-                                               false);
-        aoiReady = worldGetAoi != nullptr && worldUpdateAoi != nullptr;
+        BindSceneStreaming(metadata, rt);
 
         coreReady = (camGetMain || camMgrGetMain) && compGetTransform && tfGetPosition &&
                     tfSetPosition && tfGetRotation && camGetFov && camSetFov && appGetFocused;
         return coreReady;
+    }
+
+    // Gameplay images can arrive after the core Unity camera is already usable.
+    // Retry only these missing bindings, without rebuilding verified Unity entries.
+    bool BindSceneStreaming(const CabbirdUnityMetadataServiceV1* metadata,
+                            const cabbird::sdk::il2cpp::Context& rt) {
+        std::string diag;
+        if (!worldGetAoi) {
+            worldGetAoi = ResolveVerifiedMethod(metadata, rt, "Lens.Gameplay.Modules.Azur", "AzurWorld",
+                "get_AOI", "Lens.Gameplay.Modules.Azur.WorldAOIMgr", {}, true, nullptr, &diag);
+            if (!worldGetAoi) AppendDiag(diag);
+        }
+        diag.clear();
+        if (!worldUpdateAoi) {
+            worldUpdateAoi = ResolveVerifiedMethod(metadata, rt, "Lens.Gameplay.Modules.Azur", "WorldAOIMgr",
+                "UpdateAOI", "System.Void", {"UnityEngine.Vector3"}, false, nullptr, &diag);
+            if (!worldUpdateAoi) AppendDiag(diag);
+        }
+        aoiReady = worldGetAoi != nullptr && worldUpdateAoi != nullptr;
+        diag.clear();
+        if (!sceneUpdateMethod) {
+            sceneUpdateMethod = ResolveVerifiedMethod(metadata, rt,
+                "Lens.Gameplay.Managers.WorldScene", "WorldSceneManager", "Update", "System.Void", {},
+                false, &addrSceneUpdate, &diag);
+            if (!sceneUpdateMethod) AppendDiag(diag);
+        }
+        diag.clear();
+        if (!sceneLateUpdateMethod) {
+            sceneLateUpdateMethod = ResolveVerifiedMethod(metadata, rt,
+                "Lens.Gameplay.Managers.WorldScene", "WorldSceneManager", "LateUpdate", "System.Void", {},
+                false, &addrSceneLateUpdate, &diag);
+            if (!sceneLateUpdateMethod) AppendDiag(diag);
+        }
+        return SceneStreamingReady();
+    }
+
+    bool SceneStreamingReady() const noexcept {
+        return aoiReady && sceneUpdateMethod && sceneLateUpdateMethod;
     }
 
     bool CallNativeGetPos(Object* camTf, UnityVec3& out) const noexcept {

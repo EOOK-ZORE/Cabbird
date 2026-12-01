@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 2,
+  "id": "cabbird.global-speed",
+  "name": "Global Speed",
+  "author": "Cabbird",
+  "license": "AGPL-3.0-only",
+  "version": "1.0.0",
+  "description": "Scales global game speed by setting UnityEngine.Time.timeScale while enabled. The factor and enabled state persist across restarts.",
+  "entry": "plugin.dll",
+  "api": {
+    "major": 1,
+    "minMinor": 0,
+    "maxMinor": 0
+  },
+  "games": [
+    "ap"
+  ],
+  "builds": [
+    "ap-*"
+  ],
+  "loadPhase": "game-ready",
+  "services": [
+    { "id": "cabbird.ui", "minVersion": 1 },
+    { "id": "cabbird.localization", "minVersion": 1 },
+    { "id": "cabbird.config", "minVersion": 1 },
+    { "id": "cabbird.scheduler", "minVersion": 1 },
+    { "id": "cabbird.window", "minVersion": 1 },
+    { "id": "cabbird.unity.il2cpp", "minVersion": 1 },
+    { "id": "cabbird.game-lifecycle", "minVersion": 1 },
+    { "id": "cabbird.core", "minVersion": 1, "optional": true }
+  ],
+  "capabilities": [
+    "ui",
+    "configuration",
+    "scheduler",
+    "ui-window",
+    "unity-il2cpp"
+  ]
+}

@@ -82,7 +82,7 @@ Runtime 同时拥有仅监听本机的 WebSocket 广播与网页服务。插件�
 字段解析集中在 `src/game/azur/azur_player_binding.cpp`，按 adapter generation 缓存反射结果。
 游戏对象只在 Game 域读取，不把裸对象暴露为可跨帧使用的 SDK 所有权。
 
-`profiles/unity-build-profiles.json` 保存按 build 记录的方法证据。优先通过 IL2CPP 元数据解析；
+`profiles/<cn|global|jp>/unity-build-profiles.json` 保存按 build 记录的方法证据。优先通过 IL2CPP 元数据解析；
 Profile RVA 路线必须通过入口字节验证。缺文件、格式错误、未匹配或验证失败时保留核心平台，
 依赖服务以 `UNAVAILABLE` 降级。UI 兼容矩阵来自实际使用的 Profile 与绑定结果。
 

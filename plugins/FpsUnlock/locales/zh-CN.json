@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "messages": {
+    "plugin.description": "解锁 Unity 帧率：启用时设置 Application.targetFrameRate 并关闭 QualitySettings.vSyncCount，目标帧率与开关状态重启后保留",
+    "window.title": "帧率解锁",
+    "settings.enabled": "解锁帧率",
+    "settings.fps": "目标帧率（0 表示无限）",
+    "settings.reset": "重置为正常",
+    "log.apply_failed": "帧率解锁设置目标帧率失败",
+    "log.restore_failed": "帧率解锁恢复正常帧率失败",
+    "log.save_failed": "帧率解锁设置无法排队保存",
+    "log.draw_failed": "帧率解锁窗口更新失败"
+  }
+}

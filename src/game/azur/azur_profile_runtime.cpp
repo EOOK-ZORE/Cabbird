@@ -14,6 +14,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -91,7 +92,7 @@ public:
         diagnostics_.clear();
         // THE PROFILE DOCUMENT, loaded here and not in the adapter.
         //
-        // `profiles/unity-build-profiles.json` is the document the frame clock resolves the
+        // `profiles/<cn|global>/unity-build-profiles.json` is the document the frame clock resolves the
         // game's dispatcher through, and it is the only per-build profile data this tree
         // ships.  Loading it here is what makes the compatibility page's identity fields
         // (build id, source, hash) and the frame clock's own evidence come from one document.
@@ -105,6 +106,21 @@ public:
         unity_profile_error_.clear();
         unity_profile_hash_.clear();
         unity_profile_path_ = DefaultUnityBuildProfilePath(options_.runtime_root);
+        if (options_.start_frame_clock && !options_.frame_clock_factory) {
+            // Select before publishing the adapter's immutable profile snapshot.
+            // GameAssembly can arrive after Core; no managed calls are needed.
+            for (;;) {
+                const auto matching = MatchingUnityBuildProfilePath(
+                    options_.runtime_root, &unity_profile_error_);
+                if (!matching.empty()) { unity_profile_path_ = matching; break; }
+                if (stop_token.stop_requested()) return false;
+                if (std::chrono::steady_clock::now() >= startup_deadline) {
+                    diagnostics_.push_back("no verified client profile: " + unity_profile_error_);
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
         {
             std::string unity_profile_error;
             auto unity_profile =
@@ -126,7 +142,7 @@ public:
         // the entity walk's sampling divisor, and the walk costs ~213 ms of the game thread when
         // it runs on every tick.
         auto adapter = std::make_shared<UnityAdapter>(
-            DefaultUnityBuildProfilePath(options_.runtime_root), nullptr,
+            unity_profile_path_, nullptr,
             options_.snapshot_sampling);
         if (!adapter->StartServices()) {
             diagnostics_.push_back("adapter service publication failed");

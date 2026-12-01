@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "profiles": [
+    {
+      "id": "ap-jp-1.0.2",
+      "game": "AzurPromilia",
+      "gameAssembly": "GameAssembly.dll",
+      "notes": "Windows x64, Unity IL2CPP, Japan (Yostar) build 1.0.2. Method names copied from ap-1.0.1.1 so the in-game IL2CPP metadata resolver can bind them; rva/prologue rebound from the Il2CppDumper dump of JP 1.0.2 (verified entry bytes).",
+      "methods": {
+        "unity.playerloop.dispatch": {
+          "type": "Runtime.Extension.UPlayerLoop",
+          "method": "Dispatch",
+          "signature": "System.Void Dispatch()",
+          "returnType": "System.Void",
+          "parameterTypes": [],
+          "static": true,
+          "token": "0x0",
+          "rva": "0x6924750",
+          "prologue": "48895c2408574881ec900000000f29b42480000000803d3b",
+          "description": "Rebound from the Il2CppDumper dump of JP 1.0.2 (GameAssembly file offset 0x6923550). First 22 bytes match ap-1.0.1.1; the cmp displacement byte differs (D3 vs DB)."
+        },
+        "unity.transform.get_position": {
+          "type": "UnityEngine.Transform",
+          "method": "get_position",
+          "signature": "UnityEngine.Vector3 get_position()",
+          "returnType": "UnityEngine.Vector3",
+          "parameterTypes": [],
+          "static": false,
+          "rva": "0xD10E500",
+          "prologue": "48895c2408574883ec2033c0488bfa488901488bd9894108",
+          "description": "UnityEngine.Transform::get_position (Il2CppDumper JP 1.0.2, file offset 0xD10D300). Prologue identical to ap-1.0.1.1."
+        },
+        "azur.player.motion.move": {
+          "type": "Lens.Gameplay.Modules.BigWorld.CharacterMovement.CharacterMovement",
+          "method": "Move",
+          "signature": "UnityEngine.CollisionFlags Move(UnityEngine.Vector3, System.Single)",
+          "returnType": "UnityEngine.CollisionFlags",
+          "parameterTypes": [
+            "UnityEngine.Vector3",
+            "System.Single"
+          ],
+          "static": false,
+          "rva": "0x23B0320",
+          "prologue": "48895c2418564883ec60803de091420f00488bf20f297424",
+          "description": "CharacterMovement::Move(Vector3,float) (Il2CppDumper JP 1.0.2, file offset 0x23AF120). Prologue matches ap-1.0.1.1 except the cmp displacement."
+        },
+        "azur.player.motion.set_ground": {
+          "type": "Lens.Gameplay.Modules.BigWorld.CharacterMovement.CharacterMovement",
+          "method": "set_constrainToGround",
+          "signature": "System.Void set_constrainToGround(System.Boolean)",
+          "returnType": "System.Void",
+          "parameterTypes": [
+            "System.Boolean"
+          ],
+          "static": false,
+          "rva": "0x23CA010",
+          "prologue": "48895c2408574883ec20803d3ff4400f000fb6da488bf975",
+          "description": "CharacterMovement::set_constrainToGround(bool) (Il2CppDumper JP 1.0.2, file offset 0x23C8E10). Prologue matches ap-1.0.1.1 except the cmp displacement."
+        },
+        "azur.player.position.live_tick": {
+          "type": "Azur.Gameplay.PlayerModule.MyPlayerPositionComponent",
+          "method": "OnMyPlayerLiveTick",
+          "signature": "System.Void OnMyPlayerLiveTick(System.Single)",
+          "returnType": "System.Void",
+          "parameterTypes": [
+            "System.Single"
+          ],
+          "static": false,
+          "rva": "0x45A8090",
+          "prologue": "405556488d6c24b14881ec98000000803d2205250d00488b",
+          "description": "MyPlayerPositionComponent::OnMyPlayerLiveTick(float) (Il2CppDumper JP 1.0.2, file offset 0x45A6E90). Body differs from ap-1.0.1.1 (push rbp; push rsi vs push rdi)."
+        }
+      }
+    }
+  ]
+}

@@ -1,5 +1,4 @@
 {
-  "$schema": "../../../schemas/plugin-profile.schema.json",
   "schemaVersion": 1,
   "game": "ap",
   "module": "GameAssembly.dll",
@@ -33,9 +32,9 @@
       "name": "damageEntry",
       "candidates": [
         {
-          "entry": "48 83 EC 38 49 8B C0 48 89 4C 24 20 48 89 54 24 28 48 8B C8 45 33 C0 48 8D 54 24 20 E8 CF F1 3C 00 48 83 C4 38 C3",
+          "entry": "48 8B C4 4C 89 40 18 48 89 50 10 48 89 48 08 53 56 57 41 54 41 55 41 56",
           "values": {
-            "rva": 17977280
+            "rva": 26442864
           }
         }
       ]
@@ -44,9 +43,9 @@
       "name": "rent",
       "candidates": [
         {
-          "entry": "48 89 54 24 10 57 48 83 EC 40 80 3D 40 26 D3 0A 00 48 8B F9 75 43 48 8D 0D 23 72 7F 0A E8 AE B7",
+          "entry": "48 89 54 24 10 57 48 83 EC 40 80 3D 50 72 FD 0A 00 48 8B F9 75 43 48 8D",
           "values": {
-            "rva": 108897968
+            "rva": 109303632
           }
         }
       ]
@@ -55,9 +54,9 @@
       "name": "free",
       "candidates": [
         {
-          "entry": "48 89 54 24 10 53 48 83 EC 20 80 3D 91 30 D3 0A 00 48 8B D9 75 43 48 8D 0D C3 76 7F 0A E8 FE C1",
+          "entry": "48 89 54 24 10 53 48 83 EC 20 80 3D A1 7C FD 0A 00 48 8B D9 75 43 48 8D",
           "values": {
-            "rva": 108895328
+            "rva": 109300992
           }
         }
       ]
@@ -66,9 +65,9 @@
       "name": "copy",
       "candidates": [
         {
-          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D DF B1 C1 0F 00 48 8B FA 48 8B D9 75 13 48 8D 0D 60 85 4E 0F",
+          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D 66 03 E9 0F 00 48 8B FA 48 8B D9 75",
           "values": {
-            "rva": 25884496
+            "rva": 26485952
           }
         }
       ]
@@ -77,9 +76,9 @@
       "name": "collision",
       "candidates": [
         {
-          "entry": "48 89 5C 24 08 57 48 83 EC 50 80 3D 6F 05 BC 0F 00 48 8B DA 48 8B F9 75 13 48 8D 0D 70 4E 58 0F",
+          "entry": "48 89 5C 24 08 57 48 83 EC 50 80 3D 8C 15 E5 0F 00 48 8B DA 48 8B F9 75",
           "values": {
-            "rva": 26257200
+            "rva": 26744000
           }
         }
       ]
@@ -88,9 +87,9 @@
       "name": "critical",
       "candidates": [
         {
-          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D 2C FC BB 0F 00 8B DA 48 8B F9 75 13 48 8D 0D 19 95 58 0F E8",
+          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D 49 0C E5 0F 00 8B DA 48 8B F9 75 13",
           "values": {
-            "rva": 26259552
+            "rva": 26746352
           }
         }
       ]
@@ -99,9 +98,9 @@
       "name": "cache",
       "candidates": [
         {
-          "entry": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 40 80 3D 79 DF BB 0F 00 49 8B F8 48 8B F2 48 8B D9 75",
+          "entry": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 40 80 3D 86 EF E4 0F 00 49 8B",
           "values": {
-            "rva": 26266880
+            "rva": 26753696
           }
         }
       ]
@@ -110,9 +109,9 @@
       "name": "performance",
       "candidates": [
         {
-          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D 4D DE BB 0F 00 48 8B DA 48 8B F9 75 13 48 8D 0D C8 C0 57 0F",
+          "entry": "48 89 5C 24 08 57 48 83 EC 20 80 3D 5A EE E4 0F 00 48 8B DA 48 8B F9 75",
           "values": {
-            "rva": 26267184
+            "rva": 26754000
           }
         }
       ]

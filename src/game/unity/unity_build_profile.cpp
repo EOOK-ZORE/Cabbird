@@ -208,7 +208,29 @@ UnityResolvedMethod ResolveThroughProfile(const UnityBuildProfile::EntryView& en
 }  // namespace
 
 std::filesystem::path DefaultUnityBuildProfilePath(const std::filesystem::path& runtime_root) {
-    return runtime_root / L"profiles" / L"unity-build-profiles.json";
+    return runtime_root / L"profiles" / L"cn" / L"unity-build-profiles.json";
+}
+
+std::filesystem::path MatchingUnityBuildProfilePath(
+    const std::filesystem::path& runtime_root, std::string* error) {
+    std::string failures;
+    for (const auto client : {L"cn", L"global", L"jp"}) {
+        const auto path = runtime_root / L"profiles" / client / L"unity-build-profiles.json";
+        std::string reason;
+        const auto profile = UnityBuildProfile::LoadFromFile(path, &reason);
+        if (profile.Valid()) {
+            const auto entry = profile.Resolve("unity.playerloop.dispatch");
+            if (entry.resolved) {
+                if (error) error->clear();
+                return path;
+            }
+            reason = entry.how;
+        }
+        if (!failures.empty()) failures += "; ";
+        failures += path.parent_path().filename().string() + ": " + reason;
+    }
+    if (error) *error = std::move(failures);
+    return {};
 }
 
 UnityBuildProfile UnityBuildProfile::LoadFromFile(const std::filesystem::path& path,
@@ -252,55 +274,72 @@ UnityBuildProfile UnityBuildProfile::Select(const std::filesystem::path& path,
         if (selected == nullptr) {
             return fail("requested profile \"" + std::string(preferred_id) + "\" was not found");
         }
-        profile.build_id_ = selected->at("id").get<std::string>();
-        profile.assembly_name_ = selected->value("gameAssembly", std::string{"GameAssembly.dll"});
-        if (profile.assembly_name_.empty()) return fail("profile has an empty gameAssembly");
-        const auto methods = selected->find("methods");
-        if (methods == selected->end() || !methods->is_object() || methods->empty()) {
-            return fail("profile \"" + profile.build_id_ + "\" has no nonempty methods object");
-        }
-        for (auto iterator = methods->begin(); iterator != methods->end(); ++iterator) {
-            const auto& value = iterator.value();
-            if (!value.is_object()) return fail("method \"" + iterator.key() + "\" must be an object");
-            Entry parsed;
-            parsed.key = iterator.key();
-            parsed.type_name = value.value("type", std::string{});
-            parsed.method_name = value.value("method", std::string{});
-            parsed.signature = value.value("signature", std::string{});
-            if (parsed.key.empty() || parsed.type_name.empty() || parsed.method_name.empty()) {
-                return fail("method \"" + parsed.key + "\" is missing its key, type or method");
+        const auto parse = [&](const Json* selected) {
+            profile = {};
+            profile.build_id_ = selected->at("id").get<std::string>();
+            profile.assembly_name_ = selected->value("gameAssembly", std::string{"GameAssembly.dll"});
+            if (profile.assembly_name_.empty()) return fail("profile has an empty gameAssembly");
+            const auto methods = selected->find("methods");
+            if (methods == selected->end() || !methods->is_object() || methods->empty()) {
+                return fail("profile \"" + profile.build_id_ + "\" has no nonempty methods object");
             }
-            parsed.return_type = value.at("returnType").get<std::string>();
-            parsed.parameter_types = value.at("parameterTypes").get<std::vector<std::string>>();
-            parsed.is_static = value.at("static").get<bool>();
-            if (parsed.return_type.empty() || parsed.parameter_types.size() > 256 ||
-                std::any_of(parsed.parameter_types.begin(), parsed.parameter_types.end(),
-                            [](const std::string& type) { return type.empty(); }))
-                return fail("method \"" + parsed.key + "\" has an incomplete metadata shape");
-            parsed.parameter_count = static_cast<int>(parsed.parameter_types.size());
-            const auto parameter_count = value.find("parameterCount");
-            if (parameter_count != value.end()) {
-                if (!parameter_count->is_number_integer() || *parameter_count < 0 ||
-                    *parameter_count > 256) {
-                    return fail("method \"" + parsed.key + "\" has an invalid parameterCount");
+            for (auto iterator = methods->begin(); iterator != methods->end(); ++iterator) {
+                const auto& value = iterator.value();
+                if (!value.is_object()) return fail("method \"" + iterator.key() + "\" must be an object");
+                Entry parsed;
+                parsed.key = iterator.key();
+                parsed.type_name = value.value("type", std::string{});
+                parsed.method_name = value.value("method", std::string{});
+                parsed.signature = value.value("signature", std::string{});
+                if (parsed.key.empty() || parsed.type_name.empty() || parsed.method_name.empty()) {
+                    return fail("method \"" + parsed.key + "\" is missing its key, type or method");
                 }
-                if (parameter_count->get<int>() != parsed.parameter_count)
-                    return fail("method \"" + parsed.key + "\" has inconsistent parameterCount");
+                parsed.return_type = value.at("returnType").get<std::string>();
+                parsed.parameter_types = value.at("parameterTypes").get<std::vector<std::string>>();
+                parsed.is_static = value.at("static").get<bool>();
+                if (parsed.return_type.empty() || parsed.parameter_types.size() > 256 ||
+                    std::any_of(parsed.parameter_types.begin(), parsed.parameter_types.end(),
+                                [](const std::string& type) { return type.empty(); }))
+                    return fail("method \"" + parsed.key + "\" has an incomplete metadata shape");
+                parsed.parameter_count = static_cast<int>(parsed.parameter_types.size());
+                const auto parameter_count = value.find("parameterCount");
+                if (parameter_count != value.end()) {
+                    if (!parameter_count->is_number_integer() || *parameter_count < 0 ||
+                        *parameter_count > 256) {
+                        return fail("method \"" + parsed.key + "\" has an invalid parameterCount");
+                    }
+                    if (parameter_count->get<int>() != parsed.parameter_count)
+                        return fail("method \"" + parsed.key + "\" has inconsistent parameterCount");
+                }
+                const auto rva = value.find("rva");
+                if (rva != value.end() && !ParseRva(*rva, &parsed.rva)) {
+                    return fail("method \"" + parsed.key + "\" has an unreadable rva");
+                }
+                const auto prologue = value.find("prologue");
+                if (prologue != value.end() && (!prologue->is_string() ||
+                    !ParseHexBytes(prologue->get_ref<const std::string&>(), &parsed.prologue))) {
+                    return fail("method \"" + parsed.key + "\" has a malformed prologue hex string");
+                }
+                profile.entries_.push_back(std::move(parsed));
             }
-            const auto rva = value.find("rva");
-            if (rva != value.end() && !ParseRva(*rva, &parsed.rva)) {
-                return fail("method \"" + parsed.key + "\" has an unreadable rva");
-            }
-            const auto prologue = value.find("prologue");
-            if (prologue != value.end() && (!prologue->is_string() ||
-                !ParseHexBytes(prologue->get_ref<const std::string&>(), &parsed.prologue))) {
-                return fail("method \"" + parsed.key + "\" has a malformed prologue hex string");
-            }
-            profile.entries_.push_back(std::move(parsed));
+            profile.valid_ = true;
+            if (error != nullptr) error->clear();
+            return profile;
+        };
+        auto fallback = parse(selected);
+        if (!fallback.Valid() || !preferred_id.empty() || profiles->size() == 1) return fallback;
+        // Bootstrap without managed calls: prefer the build whose recorded frame
+        // entry matches executable memory. Keep the package default offline or
+        // on an unknown build so Resolve can report the concrete mismatch.
+        constexpr std::string_view bootstrap = "unity.playerloop.dispatch";
+        if (fallback.Resolve(bootstrap).resolved) return fallback;
+        for (const auto& candidate : *profiles) {
+            if (&candidate == selected) continue;
+            auto current = parse(&candidate);
+            if (!current.Valid()) return current;
+            if (current.Resolve(bootstrap).resolved) return current;
         }
-        profile.valid_ = true;
-        if (error != nullptr) error->clear();
-        return profile;
+        return fallback;
     } catch (const std::exception& exception) {
         return fail("cannot parse " + path.string() + ": " + exception.what());
     }

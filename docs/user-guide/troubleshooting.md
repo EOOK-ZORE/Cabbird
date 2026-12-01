@@ -47,7 +47,7 @@
 
 - `cabbird.unity.entities` / `cabbird.unity.player` 这类服务需要一个**已验证的 Profile 绑定**；
   未绑定的 build 上它们是 `UNAVAILABLE`，插件照常加载并显示 unavailable。
-- `诊断 → 概览 → 游戏运行时与 Profile` 中的级别来自 [`profiles/unity-build-profiles.json`](../../profiles/unity-build-profiles.json)：
+- `诊断 → 概览 → 游戏运行时与 Profile` 中的级别来自 [CN](../../profiles/cn/unity-build-profiles.json) / [Global](../../profiles/global/unity-build-profiles.json) / [Japan](../../profiles/jp/unity-build-profiles.json)：
   profile 声明的方法**全部绑定** = `支持`，部分 = `部分可用`，一个都没绑定 = `仅核心`，
   文档缺失或损坏 = `未知`（原因写具体错误，例如 `cannot open <路径>`）。
   功能矩阵每行 = profile 里的一个方法，`可用/验证` 列就是宿主真实的绑定结果。

@@ -21,7 +21,7 @@
 | **插件** | 一个目录，含 `manifest.json` 与 `plugin.dll`；宿主扫描 `PluginDirectory` 下的每个目录。 |
 | **服务** | 宿主通过 C ABI 发布的接口表，id 形如 `cabbird.ui`、`cabbird.unity.player`。 |
 | **capability** | 插件在 manifest 里**请求被允许做的事**（如 `ui`、`memory-write`），与服务是两件事。 |
-| **Profile** | 某个游戏 build 的符号/方法描述，见 [`profiles/unity-build-profiles.json`](../../profiles/unity-build-profiles.json)。 |
+| **Profile** | 某个游戏 build 的符号/方法描述，见 [CN](../../profiles/cn/unity-build-profiles.json) / [Global](../../profiles/global/unity-build-profiles.json) / [Japan](../../profiles/jp/unity-build-profiles.json)。 |
 | **generation** | 一次加载/重载/换代。旧代次的 endpoint 在撤销后不可再使用。 |
 | **线程域** | 宿主内部的四个执行域：`Lifecycle`、`Worker`、`Game`、`Render`（见 [`runtime_dispatchers.hpp`](../../include/cabbird/runtime_dispatchers.hpp)）。 |
 

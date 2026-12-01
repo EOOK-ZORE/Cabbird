@@ -32,3 +32,7 @@ cabbird_compile_glass_shader(src/render/dx11/shaders/glass_pass.hlsl ps_down ps_
 cabbird_compile_glass_shader(src/render/dx11/shaders/glass_pass.hlsl ps_blur ps_4_0 kGlassBlurPs)
 cabbird_compile_glass_shader(src/render/dx11/shaders/glass_surface.hlsl vs_quad vs_4_0 kGlassSurfaceVs)
 cabbird_compile_glass_shader(src/render/dx11/shaders/glass_surface.hlsl ps_glass ps_4_0 kGlassSurfacePs)
+# Dear ImGui's own two shaders, for the same reason: no HLSL compilation at runtime, so the
+# core image carries no D3DCompiler import.
+cabbird_compile_glass_shader(src/render/dx11/shaders/imgui_dx11.hlsl vs_main vs_4_0 kImguiDx11Vs)
+cabbird_compile_glass_shader(src/render/dx11/shaders/imgui_dx11.hlsl ps_main ps_4_0 kImguiDx11Ps)
