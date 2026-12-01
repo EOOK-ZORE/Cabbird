@@ -6,7 +6,6 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <limits>
 #include <memory>
 
 namespace {
@@ -20,7 +19,12 @@ constexpr auto kWorld = "Lens.Gameplay.Modules.Azur.AzurWorld";
 constexpr std::array kFields{"m_MainScreenOuterDistanceSqr", "m_MainScreenHudDistanceSqr"};
 // Native ScreenUI is selected between the inner and outer squared thresholds.
 // A negative inner threshold keeps even nearby targets in the screen-guide list.
-constexpr std::array kDistances{std::numeric_limits<float>::max(), -1.0f};
+// The outer threshold is squared world units (metres). Unbounded was the whole
+// map: the native update then walks every target and every per-ID icon on every
+// frame, which is what dropped the frame rate. 1000 m keeps the guide useful
+// while bounding that walk.
+constexpr float kOuterDistanceMeters = 1000.0f;
+constexpr std::array kDistances{kOuterDistanceMeters * kOuterDistanceMeters, -1.0f};
 
 CabbirdStatusV1 Status(std::uint32_t code) noexcept { return {code, 0, {}}; }
 template<class T> const T* Query(const CabbirdHostApiV1* host, std::string_view id) {
