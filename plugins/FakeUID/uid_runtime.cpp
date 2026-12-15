@@ -339,11 +339,15 @@ void Bind(const CabbirdIl2CppServiceV1* il2cpp, const CabbirdUnityMetadataServic
     g_state.il2cpp = il2cpp; g_state.metadata = metadata; g_state.hooks = hooks;
     g_state.verified_refresh = verified_refresh; g_state.verified_identity = verified_identity;
 }
-bool Configure(const Settings& settings, std::string& error) {
+bool ValidateSettings(const Settings& settings, std::string& error) {
     if (!ValidDisplay(settings.display_uid, sizeof(settings.display_uid))) {
         error = Tr("runtime.invalid-display", "Use 1-256 single-line UTF-8 characters (no < > markup)."); return false;
     }
-    std::scoped_lock lock(g_state.mutex); g_state.request = settings; error.clear(); return true;
+    error.clear(); return true;
+}
+bool Configure(const Settings& settings, std::string& error) {
+    if (!ValidateSettings(settings,error)) return false;
+    std::scoped_lock lock(g_state.mutex); g_state.request = settings; return true;
 }
 Status Snapshot() { std::scoped_lock lock(g_state.mutex); return g_state.published; }
 void Tick(const CabbirdIl2CppServiceV1* service) {

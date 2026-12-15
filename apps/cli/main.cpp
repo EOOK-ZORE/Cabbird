@@ -1,5 +1,7 @@
 #include <Windows.h>
 
+#include "cabbird/pipe_identity.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -125,6 +127,23 @@ constexpr char kUsageText[] =
 void Usage(std::ostream& stream) { stream << kUsageText; }
 
 
+std::wstring TargetImagePath(DWORD process_id, DWORD& error) {
+    error = ERROR_SUCCESS;
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id);
+    if (process == nullptr) {
+        error = GetLastError();
+        return {};
+    }
+    std::wstring path(32768, L'\0');
+    DWORD size = static_cast<DWORD>(path.size());
+    const BOOL queried = QueryFullProcessImageNameW(process, 0, path.data(), &size);
+    if (queried == FALSE) error = GetLastError();
+    CloseHandle(process);
+    if (queried == FALSE) return {};
+    path.resize(size);
+    return path;
+}
+
 bool WriteRequest(const HANDLE pipe, const std::string_view request, DWORD& error) {
     const DWORD request_size = static_cast<DWORD>(request.size());
     DWORD written{};
@@ -201,7 +220,15 @@ int wmain(int argc, wchar_t** argv) {
         return 2;
     }
     request.push_back('\n');
-    const std::wstring pipe_name = L"\\\\.\\pipe\\LOCAL\\Cabbird-" + std::to_wstring(pid);
+    DWORD query_error{};
+    const std::wstring target_image = TargetImagePath(pid, query_error);
+    if (query_error == ERROR_ACCESS_DENIED) {
+        std::cerr << "process query failed: " << query_error << '\n';
+        std::cerr << "hint: access denied; the target process belongs to a higher integrity "
+                     "level, or to another Windows user\n";
+        return 3;
+    }
+    const std::wstring pipe_name = cabbird::BuildDerivedPipeName(target_image, pid);
     const std::string pipe_name_utf8 = Utf8(pipe_name).value_or(std::string{});
     HANDLE pipe = INVALID_HANDLE_VALUE;
     DWORD pipe_error = ERROR_FILE_NOT_FOUND;

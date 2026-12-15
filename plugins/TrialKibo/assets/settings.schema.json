@@ -1,0 +1,514 @@
+{
+  "type": "object",
+  "properties": {
+    "current": {
+      "type": "object",
+      "properties": {
+        "seed_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "favor_lv": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "star_soul_stage": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "star_soul_node": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "wear_skin_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "attr_value": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "star_color_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1015
+        },
+        "target_box": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "target_slot": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "write_feature": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "write_genes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "write_special": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "flash": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "color": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "colorful": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "auto_local_sp": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "enable_hotkeys": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "species_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "feature_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "special_mode": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 5
+        },
+        "species_mount_filter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "species_elem_filter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "species_role_filter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2004
+        },
+        "dna_rarity_filter": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 6
+        },
+        "species": {
+          "type": "string",
+          "maxLength": 127
+        },
+        "feature": {
+          "type": "string",
+          "maxLength": 63
+        },
+        "genes": {
+          "type": "string",
+          "maxLength": 511
+        },
+        "custom_name": {
+          "type": "string",
+          "maxLength": 63
+        },
+        "talent_filter": {
+          "type": "string",
+          "maxLength": 63
+        },
+        "species_filter": {
+          "type": "string",
+          "maxLength": 63
+        },
+        "dna_filter": {
+          "type": "string",
+          "maxLength": 63
+        },
+        "talent_ids": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        },
+        "dim_lv": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "selected_genes": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "level"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "level": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "seed_index",
+        "level",
+        "rank",
+        "favor_lv",
+        "star_soul_stage",
+        "star_soul_node",
+        "wear_skin_id",
+        "attr_value",
+        "star_color_id",
+        "target_box",
+        "target_slot",
+        "write_feature",
+        "write_genes",
+        "write_special",
+        "flash",
+        "color",
+        "colorful",
+        "auto_local_sp",
+        "enable_hotkeys",
+        "species_id",
+        "feature_id",
+        "special_mode",
+        "species_mount_filter",
+        "species_elem_filter",
+        "species_role_filter",
+        "dna_rarity_filter",
+        "species",
+        "feature",
+        "genes",
+        "custom_name",
+        "talent_filter",
+        "species_filter",
+        "dna_filter",
+        "talent_ids",
+        "dim_lv",
+        "selected_genes"
+      ],
+      "additionalProperties": false
+    },
+    "presets": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "seed_index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "level": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 90
+              },
+              "rank": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 6
+              },
+              "favor_lv": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              },
+              "star_soul_stage": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 6
+              },
+              "star_soul_node": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 6
+              },
+              "wear_skin_id": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "attr_value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "star_color_id": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1015
+              },
+              "target_box": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "target_slot": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30
+              },
+              "write_feature": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "write_genes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "write_special": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "flash": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "color": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "colorful": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "auto_local_sp": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "enable_hotkeys": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "species_id": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "feature_id": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "special_mode": {
+                "type": "integer",
+                "minimum": -1,
+                "maximum": 5
+              },
+              "species_mount_filter": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "species_elem_filter": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9
+              },
+              "species_role_filter": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2004
+              },
+              "dna_rarity_filter": {
+                "type": "integer",
+                "minimum": -1,
+                "maximum": 6
+              },
+              "species": {
+                "type": "string",
+                "maxLength": 127
+              },
+              "feature": {
+                "type": "string",
+                "maxLength": 63
+              },
+              "genes": {
+                "type": "string",
+                "maxLength": 511
+              },
+              "custom_name": {
+                "type": "string",
+                "maxLength": 63
+              },
+              "talent_filter": {
+                "type": "string",
+                "maxLength": 63
+              },
+              "species_filter": {
+                "type": "string",
+                "maxLength": 63
+              },
+              "dna_filter": {
+                "type": "string",
+                "maxLength": 63
+              },
+              "talent_ids": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                }
+              },
+              "dim_lv": {
+                "type": "array",
+                "minItems": 6,
+                "maxItems": 6,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10
+                }
+              },
+              "selected_genes": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "level"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "level": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "seed_index",
+              "level",
+              "rank",
+              "favor_lv",
+              "star_soul_stage",
+              "star_soul_node",
+              "wear_skin_id",
+              "attr_value",
+              "star_color_id",
+              "target_box",
+              "target_slot",
+              "write_feature",
+              "write_genes",
+              "write_special",
+              "flash",
+              "color",
+              "colorful",
+              "auto_local_sp",
+              "enable_hotkeys",
+              "species_id",
+              "feature_id",
+              "special_mode",
+              "species_mount_filter",
+              "species_elem_filter",
+              "species_role_filter",
+              "dna_rarity_filter",
+              "species",
+              "feature",
+              "genes",
+              "custom_name",
+              "talent_filter",
+              "species_filter",
+              "dna_filter",
+              "talent_ids",
+              "dim_lv",
+              "selected_genes"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "current",
+    "presets"
+  ],
+  "additionalProperties": false
+}

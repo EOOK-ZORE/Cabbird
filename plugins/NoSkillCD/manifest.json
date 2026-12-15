@@ -4,22 +4,60 @@
   "name": "No Skill Cooldown",
   "author": "NEKONIKO",
   "license": "AGPL-3.0-only",
-  "version": "1.0.0",
-  "description": "Clears skill cooldowns and charge for the controlled character and the pet.",
+  "version": "1.0.1",
+  "description": "Clears cooldowns and restores charges for characters, pet joint strikes, ridden mount skills and dashes.",
   "entry": "plugin.dll",
   "api": {
     "major": 1,
     "minMinor": 0,
     "maxMinor": 0
   },
-  "games": ["ap"],
-  "builds": ["ap-*"],
+  "games": [
+    "ap"
+  ],
+  "builds": [
+    "ap-*"
+  ],
   "loadPhase": "game-ready",
   "services": [
-    { "id": "cabbird.core", "minVersion": 1 },
-    { "id": "cabbird.localization", "minVersion": 1 },
-    { "id": "cabbird.unity.il2cpp", "minVersion": 1 },
-    { "id": "cabbird.unity.entities", "minVersion": 1 }
+    {
+      "id": "cabbird.core",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.localization",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.unity.il2cpp",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.ui",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.config",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.scheduler",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.game-lifecycle",
+      "minVersion": 1
+    }
   ],
-  "capabilities": ["ui", "unity-il2cpp", "unity-entities"]
+  "capabilities": [
+    "ui",
+    "unity-il2cpp",
+    "configuration",
+    "scheduler",
+    "input"
+  ]
 }

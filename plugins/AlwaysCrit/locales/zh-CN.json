@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "locale": "zh-CN",
   "messages": {
+    "hotkeys.unavailable": "请选择其他快捷键",
     "plugin.description": "仅将受控玩家所造成伤害的暴击随机值重置为最小值，使其必定暴击（需要本身具备一定暴击率），其他攻击者的伤害不受影响，开关状态重启后保留",
     "window.title": "必定暴击",
     "settings.enabled": "必定暴击",
@@ -12,6 +13,17 @@
     "log.ready": "必定暴击：暴击钩子已安装",
     "log.profile": "必定暴击：兼容 Profile 不可用",
     "log.save_failed": "必定暴击设置无法排队保存",
-    "log.draw_failed": "必定暴击窗口更新失败"
+    "log.draw_failed": "必定暴击窗口更新失败",
+    "hotkeys.title": "快捷键",
+    "hotkeys.listening": "按下按键",
+    "hotkeys.clear": "清除",
+    "hotkeys.control": "Ctrl",
+    "hotkeys.shift": "Shift",
+    "hotkeys.alt": "Alt",
+    "hotkeys.super": "Win",
+    "hotkeys.hold": "按住",
+    "hotkeys.unbound": "未绑定",
+    "hotkeys.key-code": "按键 {0}",
+    "hotkeys.mouse": "鼠标 {0}"
   }
 }

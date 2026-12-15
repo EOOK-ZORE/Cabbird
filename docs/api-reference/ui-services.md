@@ -159,11 +159,19 @@ typedef struct CabbirdEspCameraV1 {
 |---|---|
 | `snapshot(user, CabbirdInputSnapshotV1*)` | 一次取当前输入状态 |
 | `was_pressed(user, virtual_key, *pressed)` | 指定虚拟键本帧是否按下 |
-| `register_hotkey(user, CabbirdHotkeySpecV1*, callback, callback_user, *handle)` | 注册热键 |
+| `register_hotkey(user, CabbirdHotkeySpecV1*, callback, callback_user, *handle)` | 注册快捷键 |
 | `release_hotkey(user, handle)` | 撤销 |
 | `capture_state(user, *capture_flags)` | 当前捕获标志（鼠标/键盘/文本输入） |
 
 `CabbirdInputModifiersV1`：`NONE` / `SHIFT` / `CTRL` / `ALT` / `SUPER`（见头文件）。
+
+`register_hotkey` 遇到已占用的按键组合或当前插件 generation 内重复的 id 时返回 `CONFLICT`，
+输出句柄为空，既有绑定保持有效。插件必须仅跳过冲突绑定并继续初始化其余快捷键和功能，
+不得因此让 `on_load` / `on_start` 失败，也不得通过轮询绕过冲突。改绑冲突时保留之前成功的绑定。
+
+`snapshot` 可在 Game 或 Draw 回调读取，`capture_state` 仍只在 Draw 可用。
+`was_pressed` / `register_hotkey` 对 `VK_LBUTTON`、`VK_RBUTTON`、`VK_MBUTTON`、
+`VK_XBUTTON1`、`VK_XBUTTON2` 使用鼠标控制与鼠标捕获规则。
 
 ## 9. 实现位置
 

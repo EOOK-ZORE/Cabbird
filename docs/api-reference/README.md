@@ -105,6 +105,7 @@ typedef enum CabbirdStatusCodeV1 {
 | `cabbird.window` `cabbird.font` `cabbird.texture` `cabbird.input` | [`services/ui_resources.h`](../../include/cabbird/sdk/services/ui_resources.h) | [UI 服务](ui-services.md) |
 | `cabbird.unity.*`（6 个） | [`services/unity.h`](../../include/cabbird/sdk/services/unity.h) | [Unity 服务](unity-services.md) |
 | `cabbird.unity.il2cpp` | [`services/il2cpp.h`](../../include/cabbird/sdk/services/il2cpp.h) | [Interop 与内存](interop-and-memory.md) |
+| `cabbird.unity.method-hook` | [`services/unity_method_hook.h`](../../include/cabbird/sdk/services/unity_method_hook.h) | [Unity 方法 Hook](unity-services.md#13-il2cpp-v2-与方法-hook) |
 | `cabbird.interop.hook` `cabbird.interop.patch` `cabbird.interop.signature` | [`services/interop.h`](../../include/cabbird/sdk/services/interop.h) | [Interop 与内存](interop-and-memory.md) |
 | `cabbird.ipc` | [`services/ipc.h`](../../include/cabbird/sdk/services/ipc.h) | [插件间 IPC](ipc.md) |
 

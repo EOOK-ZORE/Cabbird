@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
-  "id": "cabbird.fps-unlock",
+  "id": "uiharu.fps-unlock",
   "name": "FPS Unlock",
-  "author": "Cabbird",
+  "author": "Uiharu",
   "license": "AGPL-3.0-only",
   "version": "1.0.0",
   "description": "Unlocks the Unity frame rate by setting Application.targetFrameRate and disabling QualitySettings.vSyncCount while enabled. The target FPS and enabled state persist across restarts.",
@@ -52,6 +52,10 @@
       "id": "cabbird.core",
       "minVersion": 1,
       "optional": true
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
     }
   ],
   "capabilities": [
@@ -59,6 +63,7 @@
     "configuration",
     "scheduler",
     "ui-window",
-    "unity-il2cpp"
+    "unity-il2cpp",
+    "input"
   ]
 }

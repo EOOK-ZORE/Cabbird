@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/plugin_capability_policy.hpp"
 
 #include <algorithm>
@@ -7,8 +8,8 @@ namespace cabbird {
 namespace {
 
 struct ServiceCapabilityMapping {
-    std::string_view service;
-    std::string_view capability;
+    std::string service;
+    std::string capability;
 };
 
 /* `std::to_array` RATHER THAN A HAND-WRITTEN COUNT, AND THAT IS THE FIX RATHER THAN A TIDY-UP.
@@ -43,6 +44,7 @@ constexpr auto kKnownCapabilities = std::to_array<std::string_view>({
     "ui-texture",
     "ui-window",
     "ui-overlay",
+    "ui-overlay-persistent",
     "unity-overlay",
     "unity-entities",
     /* Reading the local player's world position.  IT NO LONGER INCLUDES MOVING IT: the write
@@ -87,54 +89,55 @@ constexpr auto kKnownCapabilities = std::to_array<std::string_view>({
     "web",
 });  // kKnownCapabilities -- size derived from the list, so the count cannot drift
 
-constexpr auto kServiceCapabilities = std::to_array<ServiceCapabilityMapping>({
-    {"cabbird.unity.il2cpp", "unity-il2cpp"},
-    {"cabbird.game-lifecycle", "unity-il2cpp"},
-    {"cabbird.unity.metadata", "unity-metadata"},
-    {"cabbird.plugin-state", "configuration"},
-    {"cabbird.config", "configuration"},
-    {"cabbird.storage", "storage"},
-    {"cabbird.runtime-info", "runtime-info"},
-    {"cabbird.diagnostics", "diagnostics"},
-    {"cabbird.scheduler", "scheduler"},
-    {"cabbird.ipc", "ipc"},
-    {"cabbird.websocket", "websocket"},
-    {"cabbird.web", "web"},
-    {"cabbird.commands", "commands"},
-    {"cabbird.notifications", "notifications"},
-    {"cabbird.interop.signature", "interop-signature"},
-    {"cabbird.interop.hook", "interop-hook"},
-    {"cabbird.interop.patch", "interop-patch"},
-    {"cabbird.ui", "ui"},
-    {"cabbird.localization", "ui"},
-    {"cabbird.window", "ui-window"},
-    {"cabbird.font", "ui-font"},
-    {"cabbird.texture", "ui-texture"},
-    {"cabbird.input", "input"},
-    {"cabbird.json", "json"},
-    {"cabbird.profile", "json"},
-    {"cabbird.unity.overlay", "unity-overlay"},
+auto kServiceCapabilities = std::to_array<ServiceCapabilityMapping>({
+    {CABBIRD_TEXT("cabbird.unity.il2cpp"), "unity-il2cpp"},
+    {CABBIRD_TEXT("cabbird.game-lifecycle"), "unity-il2cpp"},
+    {CABBIRD_TEXT("cabbird.unity.metadata"), "unity-metadata"},
+    {CABBIRD_TEXT("cabbird.plugin-state"), "configuration"},
+    {CABBIRD_TEXT("cabbird.config"), "configuration"},
+    {CABBIRD_TEXT("cabbird.storage"), "storage"},
+    {CABBIRD_TEXT("cabbird.runtime-info"), "runtime-info"},
+    {CABBIRD_TEXT("cabbird.diagnostics"), "diagnostics"},
+    {CABBIRD_TEXT("cabbird.scheduler"), "scheduler"},
+    {CABBIRD_TEXT("cabbird.ipc"), "ipc"},
+    {CABBIRD_TEXT("cabbird.websocket"), "websocket"},
+    {CABBIRD_TEXT("cabbird.web"), "web"},
+    {CABBIRD_TEXT("cabbird.commands"), "commands"},
+    {CABBIRD_TEXT("cabbird.notifications"), "notifications"},
+    {CABBIRD_TEXT("cabbird.interop.signature"), "interop-signature"},
+    {CABBIRD_TEXT("cabbird.interop.hook"), "interop-hook"},
+    {CABBIRD_TEXT("cabbird.unity.method-hook"), "interop-hook"},
+    {CABBIRD_TEXT("cabbird.interop.patch"), "interop-patch"},
+    {CABBIRD_TEXT("cabbird.ui"), "ui"},
+    {CABBIRD_TEXT("cabbird.localization"), "ui"},
+    {CABBIRD_TEXT("cabbird.window"), "ui-window"},
+    {CABBIRD_TEXT("cabbird.font"), "ui-font"},
+    {CABBIRD_TEXT("cabbird.texture"), "ui-texture"},
+    {CABBIRD_TEXT("cabbird.input"), "input"},
+    {CABBIRD_TEXT("cabbird.json"), "json"},
+    {CABBIRD_TEXT("cabbird.profile"), "json"},
+    {CABBIRD_TEXT("cabbird.unity.overlay"), "unity-overlay"},
     
     /* The entity set.  Its own capability for the same reason the table is its own service: a
      * consumer that wants the object model should not have to be granted the overlay. */
-    {"cabbird.unity.entities", "unity-entities"},
+    {CABBIRD_TEXT("cabbird.unity.entities"), "unity-entities"},
     /* The type-system dump.  Same reasoning as the capability itself: a plugin that asks
      * for it can make the host walk every class, so it is a separate grant. */
-    {"cabbird.unity.dump", "unity-dump"},
+    {CABBIRD_TEXT("cabbird.unity.dump"), "unity-dump"},
     /* The local player SNAPSHOT.  The write half moved to the entry below; the two legacy write
      * entries the v1 table still carries are authorized per call through
      * `PluginCapabilityGrant::AuthorizePlayerWrite`, the same shape as the memory pair. */
-    {"cabbird.unity.player", "unity-player-snapshot"},
+    {CABBIRD_TEXT("cabbird.unity.player"), "unity-player-snapshot"},
     /* The teleport.  Its own entry because it is the mutation: a manifest that asks to LOOK at
      * the player must not gain the ability to MOVE it, which is precisely what one shared
      * grant (`unity-player`, before the rename above) could not express. */
-    {"cabbird.unity.player-teleport", "unity-player-teleport"},
-    {"cabbird.unity.player-motion", "unity-player-motion"},
+    {CABBIRD_TEXT("cabbird.unity.player-teleport"), "unity-player-teleport"},
+    {CABBIRD_TEXT("cabbird.unity.player-motion"), "unity-player-motion"},
     /* The engine-side transform capability.  Mapped to its OWN capability and not to
      * `unity-player-teleport`, so a manifest that only wants the player teleport does not
      * silently gain "move any object", and one that wants the mechanism does not have to claim
      * to want the player. */
-    {"cabbird.unity.transform", "unity-transform"},
+    {CABBIRD_TEXT("cabbird.unity.transform"), "unity-transform"},
 });  // kServiceCapabilities -- size derived from the list
 
 /* `cabbird.unity.player` maps to `unity-player-snapshot` (a read), but its v1 table still carries
@@ -157,6 +160,7 @@ constexpr auto kServiceCapabilities = std::to_array<ServiceCapabilityMapping>({
 /* The one capability `AuthorizePlayerWrite` names.  The read half needs no constant here: it is
  * the mapping table's business (`cabbird.unity.player` -> `unity-player-snapshot`). */
 constexpr std::string_view kPlayerTeleportCapability = "unity-player-teleport";
+const std::string kCoreServiceId{CABBIRD_TEXT("cabbird.core")};
 
 [[nodiscard]] bool IsKnownCapability(const std::string_view capability) noexcept {
     return std::ranges::find(kKnownCapabilities, capability) != kKnownCapabilities.end();
@@ -177,7 +181,7 @@ bool PluginCapabilityGrant::HasCapability(const std::string_view capability) con
 
 PluginServiceAuthorization PluginCapabilityGrant::AuthorizeService(
     const std::string_view service_id) const noexcept {
-    if (service_id == "cabbird.core") return {true, {}};
+    if (service_id == kCoreServiceId) return {true, {}};
     const ServiceCapabilityMapping* mapping = FindServiceCapability(service_id);
     if (mapping == nullptr) return {false, {}};
     return {HasCapability(mapping->capability), mapping->capability};
@@ -223,7 +227,7 @@ PluginCapabilityGrant ResolvePluginCapabilityGrant(const PluginManifest* manifes
     }
 
     for (const PluginServiceRequirement& service : manifest->services) {
-        if (service.optional || service.id == "cabbird.core") continue;
+        if (service.optional || service.id == kCoreServiceId) continue;
         const ServiceCapabilityMapping* mapping = FindServiceCapability(service.id);
         if (mapping == nullptr) {
             grant.enforceable_ = false;

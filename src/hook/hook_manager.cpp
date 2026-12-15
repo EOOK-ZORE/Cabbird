@@ -12,6 +12,7 @@ struct HookManager::HookRecord {
     bool stopping{};
     std::uint64_t ledger_token{};
     std::shared_ptr<PluginScope> callback_scope;
+    std::shared_ptr<HookOperations> operations;
 };
 
 struct HookManager::OwnerGroup {
@@ -133,6 +134,53 @@ bool HookManager::Create(
     }
 }
 
+bool HookManager::CreateManaged(std::string owner, std::uint64_t generation, std::string label,
+                                void* identity, std::shared_ptr<HookOperations> operations) {
+    if (owner.empty() || !identity || !operations) return false;
+    std::scoped_lock lock(mutex_);
+    if (targets_.contains(identity)) return false;
+    const auto key = GroupKey(owner, generation);
+    auto [position, inserted] = groups_.try_emplace(key);
+    auto& group = position->second;
+    std::uint64_t token{};
+    bool hook_inserted{};
+    std::shared_ptr<PluginScope> callback_scope;
+    try {
+        if (inserted) {
+            group.owner = owner;
+            group.generation = generation;
+            group.scope = std::make_shared<PluginScope>(ledger_, owner, generation);
+        }
+        callback_scope = std::make_shared<PluginScope>(ledger_, owner, generation);
+        token = callback_scope->Register(PluginResourceKind::Hook, label);
+        if (!token) throw std::bad_alloc();
+        group.hooks.push_back({std::move(label), identity, false, false, token, callback_scope, std::move(operations)});
+        hook_inserted = true;
+        targets_.emplace(identity, key);
+        return true;
+    } catch (...) {
+        if (hook_inserted) {
+            static_cast<void>(group.hooks.back().callback_scope->Release(token));
+            group.hooks.pop_back();
+        } else if (callback_scope && token) {
+            static_cast<void>(callback_scope->Release(token));
+        }
+        if (inserted && group.hooks.empty()) groups_.erase(position);
+        return false;
+    }
+}
+
+bool HookManager::Refresh(std::string_view owner, std::uint64_t generation, void* target) noexcept {
+    std::scoped_lock lock(mutex_);
+    const auto found = groups_.find(GroupKey(owner, generation));
+    if (found == groups_.end()) return false;
+    for (auto& hook : found->second.hooks) {
+        if (hook.target == target && !hook.stopping)
+            return !hook.operations || hook.operations->Refresh();
+    }
+    return false;
+}
+
 bool HookManager::Enable(
     std::string_view owner, const std::uint64_t generation, void* target) noexcept {
     if (target == nullptr) return false;
@@ -144,7 +192,7 @@ bool HookManager::Enable(
         [&](const HookRecord& candidate) { return candidate.target == target; });
     if (hook == found->second.hooks.end() || hook->stopping) return false;
     if (hook->enabled) return true;
-    if (backend_ == nullptr || !backend_->Enable(hook->target)) return false;
+    if (hook->operations ? !hook->operations->Enable() : (backend_ == nullptr || !backend_->Enable(hook->target))) return false;
     hook->enabled = true;
     return true;
 }
@@ -161,9 +209,9 @@ bool HookManager::EnableOwner(std::string_view owner, std::uint64_t generation) 
     if (backend_ == nullptr) return false;
     bool queued_all = true;
     for (HookRecord* hook : pending) {
-        if (!backend_->QueueEnable(hook->target)) queued_all = false;
+        if (hook->operations ? !hook->operations->Enable() : !backend_->QueueEnable(hook->target)) queued_all = false;
     }
-    const bool applied = backend_->ApplyQueued();
+    const bool applied = !initialized_ || backend_->ApplyQueued();
     if (applied && queued_all) {
         for (HookRecord* hook : pending) hook->enabled = true;
         return true;
@@ -172,9 +220,9 @@ bool HookManager::EnableOwner(std::string_view owner, std::uint64_t generation) 
     // if rollback fails, retain every candidate for disable before removal.
     bool rollback_queued = true;
     for (HookRecord* hook : pending) {
-        if (!backend_->QueueDisable(hook->target)) rollback_queued = false;
+        if (hook->operations ? !hook->operations->Disable() : !backend_->QueueDisable(hook->target)) rollback_queued = false;
     }
-    const bool rolled_back = backend_->ApplyQueued() && rollback_queued;
+    const bool rolled_back = (!initialized_ || backend_->ApplyQueued()) && rollback_queued;
     for (HookRecord* hook : pending) hook->enabled = !rolled_back;
     return false;
 }
@@ -191,9 +239,9 @@ bool HookManager::DisableOwner(std::string_view owner, std::uint64_t generation)
     if (backend_ == nullptr) return false;
     bool queued_all = true;
     for (HookRecord* hook : pending) {
-        if (!backend_->QueueDisable(hook->target)) queued_all = false;
+        if (hook->operations ? !hook->operations->Disable() : !backend_->QueueDisable(hook->target)) queued_all = false;
     }
-    if (!backend_->ApplyQueued() || !queued_all) return false;
+    if ((initialized_ && !backend_->ApplyQueued()) || !queued_all) return false;
     for (HookRecord* hook : pending) hook->enabled = false;
     return true;
 }
@@ -214,7 +262,7 @@ bool HookManager::Remove(
         if (hook == found->second.hooks.end()) return false;
         hook->stopping = true;
         if (hook->enabled) {
-            if (backend_ == nullptr || !backend_->Disable(hook->target)) return false;
+            if (hook->operations ? !hook->operations->Disable() : (backend_ == nullptr || !backend_->Disable(hook->target))) return false;
             hook->enabled = false;
         }
         callback_scope = hook->callback_scope;
@@ -228,7 +276,7 @@ bool HookManager::Remove(
         found->second.hooks.begin(), found->second.hooks.end(),
         [&](const HookRecord& candidate) { return candidate.target == target; });
     if (hook == found->second.hooks.end()) return false;
-    if (backend_ == nullptr || !backend_->Remove(hook->target)) return false;
+    if (hook->operations ? !hook->operations->Remove() : (backend_ == nullptr || !backend_->Remove(hook->target))) return false;
     targets_.erase(hook->target);
     static_cast<void>(hook->callback_scope->Release(hook->ledger_token));
     found->second.hooks.erase(hook);
@@ -259,9 +307,9 @@ bool HookManager::RemoveOwner(
             if (backend_ == nullptr) return false;
             bool queued_all = true;
             for (HookRecord* hook : pending_disable) {
-                if (!backend_->QueueDisable(hook->target)) queued_all = false;
+                if (hook->operations ? !hook->operations->Disable() : !backend_->QueueDisable(hook->target)) queued_all = false;
             }
-            if (!backend_->ApplyQueued() || !queued_all) {
+            if ((initialized_ && !backend_->ApplyQueued()) || !queued_all) {
                 disabled = false;
             } else {
                 for (HookRecord* hook : pending_disable) hook->enabled = false;
@@ -294,7 +342,7 @@ bool HookManager::RemoveOwner(
     std::vector<void*> removed_targets;
     removed_targets.reserve(found->second.hooks.size());
     for (HookRecord& hook : found->second.hooks) {
-        if (backend_ == nullptr || !backend_->Remove(hook.target)) {
+        if (hook.operations ? !hook.operations->Remove() : (backend_ == nullptr || !backend_->Remove(hook.target))) {
             success = false;
             continue;
         }

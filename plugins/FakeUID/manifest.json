@@ -69,6 +69,10 @@
     {
       "id": "cabbird.window",
       "minVersion": 1
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
     }
   ],
   "capabilities": [
@@ -80,6 +84,7 @@
     "unity-metadata",
     "json",
     "memory-read",
-    "ui-window"
+    "ui-window",
+    "input"
   ]
 }

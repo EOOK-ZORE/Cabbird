@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "game": "ap",
+  "module": "GameAssembly.dll",
+  "section": "il2cpp",
+  "contract": "cabbird.auto-puzzle.units.v1",
+  "layout": {
+    "excludedCount": 5,
+    "excludedType0": 0,
+    "excludedType1": 7,
+    "excludedType2": 27,
+    "excludedType3": 30,
+    "excludedType4": 37
+  },
+  "symbols": []
+}

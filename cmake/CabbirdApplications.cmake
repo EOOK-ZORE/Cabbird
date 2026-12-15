@@ -2,7 +2,8 @@
 
 add_executable(cabbird_cli apps/cli/main.cpp)
 set_target_properties(cabbird_cli PROPERTIES OUTPUT_NAME "cabbird-cli")
-target_compile_definitions(cabbird_cli PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_include_directories(cabbird_cli PRIVATE include)
+target_compile_definitions(cabbird_cli PRIVATE ${CABBIRD_DEFS})
 target_compile_options(cabbird_cli PRIVATE /W3 /EHsc)
 
 add_executable(cabbird_plugin_tool

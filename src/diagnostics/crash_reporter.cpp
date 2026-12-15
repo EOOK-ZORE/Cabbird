@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/crash_reporter.hpp"
 #include "cabbird/thread_local_value.hpp"
 
@@ -165,7 +166,7 @@ CrashDumpResult CrashReporter::WriteDump(
             return result;
         }
 
-        const std::wstring stem = L"cabbird-" + TimestampUtc() + L"-p" +
+        const std::wstring stem = CABBIRD_TEXT(L"cabbird-") + TimestampUtc() + L"-p" +
             std::to_wstring(GetCurrentProcessId()) + L"-t" +
             std::to_wstring(GetCurrentThreadId()) + L"-" +
             std::to_wstring(sequence_.fetch_add(1, std::memory_order_relaxed) + 1);

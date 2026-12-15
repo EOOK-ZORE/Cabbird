@@ -34,6 +34,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +49,15 @@ struct UnityResolvedMethod {
     std::uint64_t rva{};       // What the profile said, for diagnostics.
     std::string how;           // "metadata", "profile", or the reason it failed.
     std::string detail;        // Type/method/signature, for a log line.
+};
+
+// Latest resolver result, copied for diagnostics without touching game objects.
+struct UnityProfileMethodEvidence {
+    std::string key;
+    bool bound{};
+    bool attempted{};
+    std::string how;
+    std::uintptr_t address{};
 };
 
 /* Loads per-build method addresses and resolves them against the running process.
@@ -107,6 +117,10 @@ public:
     // Names of every method this profile knows, for diagnostics.
     [[nodiscard]] std::vector<std::string> MethodKeys() const;
 
+    // Copies share resolution evidence; profile data remains immutable. Reading
+    // this snapshot never resolves a method or invokes IL2CPP.
+    [[nodiscard]] std::vector<UnityProfileMethodEvidence> MethodEvidence() const;
+
     // The first bytes the profile recorded for a method, or an empty vector when it has none.
     //
     // Exposed because a caller that is about to CALL a resolved address needs the same evidence
@@ -118,6 +132,8 @@ public:
     [[nodiscard]] std::vector<unsigned char> PrologueFor(std::string_view key) const;
 
 private:
+    [[nodiscard]] UnityResolvedMethod ResolveMethod(std::string_view key, bool in_game) const;
+
     struct Entry {
         std::string key;
         std::string type_name;
@@ -136,6 +152,8 @@ private:
     std::string assembly_name_{"GameAssembly.dll"};
     std::string error_;
     std::vector<Entry> entries_;
+    struct ResolutionEvidence;
+    std::shared_ptr<ResolutionEvidence> resolution_evidence_;
 };
 
 // Package default (CN), and client selection by executable frame-entry evidence.

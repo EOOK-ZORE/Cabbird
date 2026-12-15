@@ -139,6 +139,7 @@ struct UnityFeatureSnapshot {
     bool available{};
     bool validated{};
     std::string reason;
+    bool attempted{true};
 };
 
 // One method a Unity profile document declares, with the host's binding result for it.
@@ -146,6 +147,7 @@ struct UnityProfileMethodStatus {
     std::string id;
     bool bound{};
     std::string how;  // "metadata" / "profile", or why no binding happened
+    bool attempted{true};
 };
 
 /* The Unity profile document, as the compatibility page needs it.
@@ -182,9 +184,8 @@ struct UnityCompatibilitySnapshot {
     std::vector<UnityFeatureSnapshot> features;
     std::vector<AvailableServiceVersion> services;
 
-    // Holds `Supported` down unless every declared row is available AND validated, so a
-    // level can never be greener than the rows it is describing.  An empty matrix is
-    // never Supported.
+    // Supported requires at least one attempted binding and all attempted rows
+    // available and validated. Unused on-demand methods are not failures.
     void NormalizeLevel() noexcept;
     [[nodiscard]] const UnityFeatureSnapshot* FindFeature(std::string_view id) const noexcept;
 };

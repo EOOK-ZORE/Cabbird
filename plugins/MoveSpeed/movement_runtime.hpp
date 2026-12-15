@@ -36,7 +36,7 @@ bool ReadValue(Context& c,std::uintptr_t object,std::uint32_t offset,T& value) n
 }
 Owner EligibleOwner(Context& c,std::uintptr_t self,std::uint32_t owner_offset) noexcept {
     Owner owner;
-    if(!c.requested_enabled.load(std::memory_order_relaxed))return owner;
+    if(!c.effective_enabled.load(std::memory_order_relaxed))return owner;
     owner.factor=c.factor.load(std::memory_order_relaxed);
     if(owner.factor==1)return {};
     std::uintptr_t handle{};

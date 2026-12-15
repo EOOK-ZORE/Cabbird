@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "log.hpp"
 
 #include <Windows.h>
@@ -134,7 +135,7 @@ void LogOpen(const std::wstring& dir, const std::wstring& file_name, LogLevel le
     g_file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                          FILE_ATTRIBUTE_NORMAL, nullptr);
     if (g_file == INVALID_HANDLE_VALUE) {
-        OutputDebugStringA("[cabbird] failed to open log file\n");
+        OutputDebugStringA(CABBIRD_TEXT("[cabbird] failed to open log file\n").c_str());
     }
 }
 

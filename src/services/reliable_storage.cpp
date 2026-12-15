@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/reliable_storage.hpp"
 
 #include <Windows.h>
@@ -564,7 +565,7 @@ private:
                 (static_cast<std::uint64_t>(GetCurrentThreadId()) << 32U);
             std::array<wchar_t, 64> name{};
             const int count = swprintf_s(
-                name.data(), name.size(), L".cabbird-tmp-%08lX-%016llX.tmp",
+                name.data(), name.size(), CABBIRD_TEXT(L".cabbird-tmp-%08lX-%016llX.tmp").c_str(),
                 static_cast<unsigned long>(GetCurrentProcessId()),
                 static_cast<unsigned long long>(token));
             if (count <= 0) {

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "game": "ap",
+  "module": "GameAssembly.dll",
+  "section": "il2cpp",
+  "contract": "trial-kibo-dictionaries-v1",
+  "layout": {
+    "entryWideSize": 24,
+    "entryNarrowSize": 16,
+    "hash": 0,
+    "next": 4,
+    "key": 8,
+    "valueWide": 16,
+    "valueNarrow": 12
+  },
+  "symbols": []
+}

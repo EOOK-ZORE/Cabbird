@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "locale": "zh-CN",
   "messages": {
+    "hotkeys.unavailable": "请选择其他快捷键",
     "plugin.description": "解锁 Unity 帧率：启用时设置 Application.targetFrameRate 并关闭 QualitySettings.vSyncCount，目标帧率与开关状态重启后保留",
     "window.title": "帧率解锁",
     "settings.enabled": "解锁帧率",
@@ -10,6 +11,18 @@
     "log.apply_failed": "帧率解锁设置目标帧率失败",
     "log.restore_failed": "帧率解锁恢复正常帧率失败",
     "log.save_failed": "帧率解锁设置无法排队保存",
-    "log.draw_failed": "帧率解锁窗口更新失败"
+    "log.draw_failed": "帧率解锁窗口更新失败",
+    "hotkeys.title": "快捷键",
+    "hotkeys.listening": "按下按键",
+    "hotkeys.clear": "清除",
+    "hotkeys.control": "Ctrl",
+    "hotkeys.shift": "Shift",
+    "hotkeys.alt": "Alt",
+    "hotkeys.super": "Win",
+    "hotkeys.hold": "按住",
+    "hotkeys.unbound": "未绑定",
+    "hotkeys.key-code": "按键 {0}",
+    "hotkeys.mouse": "鼠标 {0}",
+    "settings.unlimited": "无限帧率"
   }
 }

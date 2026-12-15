@@ -3,6 +3,7 @@
 #include "cabbird/sdk/services/game_lifecycle.h"
 #include "cabbird/sdk/config_save_queue.hpp"
 #include "cabbird/sdk/localization.hpp"
+#include "cabbird/plugin_support/feature_hotkeys.hpp"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -104,6 +105,7 @@ struct Context {
     const CabbirdUnityPlayerServiceV1* player{};
     const CabbirdUnityPlayerTeleportServiceV1* teleport{};
     ConfigSaveQueue saves;
+    cabbird::plugins::FeatureHotkeys hotkeys;
     // One-shot teleport request raised by a row button, resolved on the game thread.
     std::atomic<bool> manualRequested{false};
     std::atomic<std::int32_t> manualTarget{0};
@@ -138,6 +140,7 @@ struct Context {
     std::set<std::size_t> dirtyPages;
     Clock::time_point resultPublished{};
     bool scanLogPending{};
+    bool scanPlayerWaitLogged{};
     std::string lastFailure;
     Model game;
     std::uint64_t scene{}, playerId{};
@@ -169,6 +172,22 @@ bool PlayerValid(const CabbirdUnityPlayerSnapshotV1& player) {
 }
 bool Executing(Phase phase) {
     return phase == Phase::Scanning || phase == Phase::Moving || phase == Phase::Settling || phase == Phase::Interacting;
+}
+CabbirdStatusV1 BindHotkeys(Context& c, const CabbirdHostApiV1* host) {
+    using Hotkeys = cabbird::plugins::FeatureHotkeys;
+    std::vector<Hotkeys::Entry> entries;
+    entries.push_back({"collect.scan", "action.scan", "Scan", {}, {}, [&c] {
+        if (!Executing(c.game.phase)) c.command.store(Command::Scan);
+    }, {}});
+    entries.push_back({"collect.start", "action.start", "Start", {}, {}, [&c] {
+        const bool resume = c.game.phase == Phase::Stopped || c.game.phase == Phase::Unavailable;
+        if (!Executing(c.game.phase) && c.game.scanValid && c.game.total && (c.game.phase == Phase::Ready || resume))
+            c.command.store(Command::Start);
+    }, {}});
+    entries.push_back({"collect.stop", "action.stop", "Stop", {}, {}, [&c] {
+        if (Executing(c.game.phase)) { c.hold.Cancel(); c.command.store(Command::Stop); }
+    }, {}});
+    return c.hotkeys.Bind(host, c.text, std::move(entries));
 }
 void ClearResults(Context& c) {
     c.gamePages.clear(); c.dirtyPages.clear();
@@ -528,9 +547,9 @@ CabbirdStatusV1 Execute(Work& work, const CabbirdIl2CppApiV1& api) {
                 std::equal(c.requested.begin(), c.requested.end(), result.applied_position);
             const bool accepted = result.result_code == CABBIRD_UNITY_PLAYER_WRITE_V1_RESULT_OK ||
                 result.result_code == CABBIRD_UNITY_PLAYER_WRITE_V1_RESULT_PENDING;
-            const bool refusedButApplied = result.result_code == CABBIRD_UNITY_PLAYER_WRITE_V1_RESULT_REFUSED &&
-                ours && result.position_error <= 1.0f;
-            if (!ours || (!accepted && !refusedButApplied)) {
+            // applied_position echoes the request even when application was
+            // refused; only the service's confirmed OK verdict proves arrival.
+            if (!ours || !accepted) {
                 const auto coordinates = [](const auto& values) {
                     return '(' + std::to_string(values[0]) + ',' + std::to_string(values[1]) + ',' + std::to_string(values[2]) + ')';
                 };
@@ -557,7 +576,7 @@ CabbirdStatusV1 Execute(Work& work, const CabbirdIl2CppApiV1& api) {
             }
             c.observedSequence = result.request_sequence;
             c.sequenceObserved = true;
-            if (result.result_code == CABBIRD_UNITY_PLAYER_WRITE_V1_RESULT_OK || refusedButApplied) {
+            if (result.result_code == CABBIRD_UNITY_PLAYER_WRITE_V1_RESULT_OK) {
                 if (!c.collector.RefreshArrival(runtime, target))
                     LogInteractionSkip(c, "arrival AOI refresh failed; settling anyway");
                 c.game.phase = Phase::Settling;
@@ -674,6 +693,7 @@ void CABBIRD_CALL Update(void* raw, double) noexcept {
     try {
         auto& c = *static_cast<Context*>(raw);
         if (!c.active.load()) return;
+        if (!c.hotkeys.Update()) Fail(c, Failure::Services, "Collection feature hotkeys could not be applied");
         const auto command = c.command.exchange(Command::None);
 
         if (command == Command::Stop) {
@@ -688,6 +708,13 @@ void CABBIRD_CALL Update(void* raw, double) noexcept {
             Publish(c); return;
         }
         if (command == Command::Scan) {
+            if (!c.scanLogPending) {
+                c.scanPlayerWaitLogged = false;
+                if (c.core && c.core->log) {
+                    const auto message = c.text.Text("log.scan_requested", "Collectibles scan requested");
+                    c.core->log(c.core->user, CABBIRD_CORE_LOG_LEVEL_V1_INFO, StringView(message));
+                }
+            }
             c.hold.End();
             if (!c.collector.CancelScan(c.il2cpp)) { Fail(c, Failure::Binding, "il2cpp.release_handles failed"); Publish(c); return; }
             c.queue.clear(); ClearResults(c); c.game = {}; c.viewDirty = true; ++c.queueRevision;
@@ -700,6 +727,14 @@ void CABBIRD_CALL Update(void* raw, double) noexcept {
         CabbirdUnityPlayerSnapshotV1 player{sizeof(player)};
         const auto playerStatus = c.player->snapshot(c.player->user, &player);
         if (!Succeeded(playerStatus) || !PlayerValid(player)) {
+            if (command == Command::Scan && !c.scanPlayerWaitLogged && c.core && c.core->log) {
+                const auto detail = StatusDetail("player.snapshot", playerStatus) +
+                    " flags=" + std::to_string(player.flags) + " entityId=" + std::to_string(player.entity_id);
+                const std::string_view args[]{detail};
+                const auto message = c.text.Format("log.scan_waiting_player", "Collectibles scan waiting for player: {0}", args);
+                c.core->log(c.core->user, CABBIRD_CORE_LOG_LEVEL_V1_INFO, StringView(message));
+                c.scanPlayerWaitLogged = true;
+            }
             // The player entity is briefly unavailable around a teleport and while the scene streams.
             // Only a phase that already ran past its own deadline ends the route; otherwise retry.
             const auto now = Clock::now();
@@ -752,8 +787,13 @@ void CABBIRD_CALL Update(void* raw, double) noexcept {
             }
         }
         Work work{&c, player, command};
-        if (!Succeeded(c.il2cpp->with_runtime(c.il2cpp->user, RuntimeEntry, &work)) &&
-            c.game.failure == Failure::None) Fail(c, Failure::Binding);
+        const auto runtimeStatus = c.il2cpp->with_runtime(c.il2cpp->user, RuntimeEntry, &work);
+        if (!Succeeded(runtimeStatus) && c.game.failure == Failure::None)
+            Fail(c, Failure::Binding, StatusDetail("il2cpp.with_runtime", runtimeStatus));
+        if (command == Command::Scan && c.game.phase == Phase::Scanning && c.core && c.core->log) {
+            const auto message = c.text.Text("log.scan_started", "Collectibles scan started for current map");
+            c.core->log(c.core->user, CABBIRD_CORE_LOG_LEVEL_V1_INFO, StringView(message));
+        }
         if (c.game.phase == Phase::Unavailable) c.collector.CancelScan(c.il2cpp);
         ScanLog(c); Publish(c);
     } catch (...) {
@@ -822,11 +862,13 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
     try {
         auto& c = *static_cast<Context*>(raw);
         CabbirdWindowStateV1 state{sizeof(state)};
-        if (!c.window.id || !Succeeded(c.windows->state(c.windows->user, c.window, &state)) || !state.open) return;
+        if (!c.window.id || !Succeeded(c.windows->state(c.windows->user, c.window, &state)) || !state.open) {
+            c.hotkeys.CancelCapture(); return;
+        }
         int visible{};
         if (!Succeeded(c.windows->begin(c.windows->user, c.window, 0, &visible))) return;
         struct End { Context& c; ~End() { c.windows->end(c.windows->user, c.window); } } end{c};
-        if (!visible) return;
+        if (!visible) { c.hotkeys.CancelCapture(); return; }
         const auto model = c.model.load();
         const bool busy = model && Executing(model->phase);
         const auto before = c.settings;
@@ -846,7 +888,8 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
                 const bool all = c.settings.categories.empty();
                 const bool on = all || std::find(c.settings.categories.begin(), c.settings.categories.end(), row.id) != c.settings.categories.end();
                 int checked = on ? 1 : 0;
-                const std::string label = row.label + " (" + std::to_string(row.count) + ")";
+                const auto count = std::to_string(row.count);
+                const auto label = c.text.Format("label.count", "{0} ({1})", std::array<std::string_view, 2>{row.label, count});
                 c.ui->checkbox(c.ui->user, StringView(label), &checked);
                 if ((checked != 0) == on) continue;
                 // Leaving "all" makes the set explicit, so a single category can be switched off.
@@ -944,23 +987,29 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
             c.options.store(std::make_shared<Settings>(c.settings));
             static_cast<void>(c.saves.Queue(Json(c.settings).dump()));
         }
+        c.hotkeys.Draw(c.ui);
     } catch (...) {}
 }
 CabbirdStatusV1 CABBIRD_CALL Cleanup(void* raw) noexcept {
     auto& c = *static_cast<Context*>(raw);
+    if (!c.hotkeys.ReleaseHolds()) return Status(CABBIRD_STATUS_V1_FAILED);
     c.hold.Cancel();
     return c.hold.End() ? Ok() : Status(CABBIRD_STATUS_V1_FAILED);
 }
 void LogStopFailure(Context& c, const char* reason) noexcept {
-    if (!c.core || !c.core->log) return;
-    const std::string detail = std::string("Collectibles stop: ") + reason;
-    c.core->log(c.core->user, CABBIRD_CORE_LOG_LEVEL_V1_WARNING, StringView(detail));
+    try {
+        if (!c.core || !c.core->log) return;
+        const std::string detail = std::string("Collectibles stop: ") + reason;
+        c.core->log(c.core->user, CABBIRD_CORE_LOG_LEVEL_V1_WARNING, StringView(detail));
+    } catch (...) {}
 }
 void LogLoadFailure(const CabbirdHostApiV1* host, const char* stage, const char* reason) noexcept {
-    const auto core = Query<CabbirdCoreServiceV1>(host, CABBIRD_CORE_SERVICE_V1_ID);
-    if (!core || !core->log) return;
-    const std::string detail = std::string("Collectibles load failed at ") + stage + ": " + reason;
-    core->log(core->user, CABBIRD_CORE_LOG_LEVEL_V1_WARNING, StringView(detail));
+    try {
+        const auto core = Query<CabbirdCoreServiceV1>(host, CABBIRD_CORE_SERVICE_V1_ID);
+        if (!core || !core->log) return;
+        const std::string detail = std::string("Collectibles load failed at ") + stage + ": " + reason;
+        core->log(core->user, CABBIRD_CORE_LOG_LEVEL_V1_WARNING, StringView(detail));
+    } catch (...) {}
 }
 CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** out) noexcept {
     if (!host || !out) return Status(CABBIRD_STATUS_V1_INVALID_ARGUMENT);
@@ -1010,6 +1059,8 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** out) noex
         c->saves.Bind(host, c->config, kConfig, 1);
         if (migrateSettings) static_cast<void>(c->saves.Queue(Json(c->settings).dump()));
         c->options.store(std::make_shared<Settings>(c->settings));
+        const auto hotkeys = BindHotkeys(*c, host);
+        if (!Succeeded(hotkeys)) return hotkeys;
         stage = "services-bind";
         if (!c->collector.Bind(host) || !c->hold.Bind(host)) Fail(*c, Failure::Profile);
         stage = "stop-cleanup";
@@ -1052,10 +1103,9 @@ CabbirdStatusV1 CABBIRD_CALL Stop(void* raw, std::uint32_t) noexcept {
         if (!c.collector.StopReceipt()) { LogStopFailure(c, "reward hook release failed"); return Status(CABBIRD_STATUS_V1_FAILED); }
         if (!c.collector.CancelScan(c.il2cpp)) { LogStopFailure(c, "il2cpp handle release failed"); return Status(CABBIRD_STATUS_V1_FAILED); }
         c.queue.clear(); c.game.phase = Phase::Stopped;
-        // A reload tears services down around this call, so a refused settings flush or window
-        // release is a teardown race, not a leak: report it and let the stop succeed. Only the
-        // reward hook and the il2cpp handles can outlive the generation, and those already returned.
-        if (!c.saves.Flush()) LogStopFailure(c, "settings flush refused");
+        // Failed saves remain queued; retain this generation so Stop can flush them again
+        if (!c.saves.Flush()) { LogStopFailure(c, "settings flush refused"); return Status(CABBIRD_STATUS_V1_FAILED); }
+        if (!c.hotkeys.Stop()) { LogStopFailure(c, "hotkey settings flush refused"); return Status(CABBIRD_STATUS_V1_FAILED); }
         if (c.window.id) {
             const auto status = c.windows->release_window(c.windows->user, c.window);
             if (!Succeeded(status) && status.code != CABBIRD_STATUS_V1_NOT_FOUND && status.code != CABBIRD_STATUS_V1_UNAVAILABLE)

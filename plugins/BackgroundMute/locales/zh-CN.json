@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "messages": {
+    "window.title": "后台静音",
+    "plugin.description": "游戏窗口不在前台时静音本进程音频，回到前台或停用插件时恢复",
+    "log.com_failed": "后台静音：无法初始化 Windows 音频服务",
+    "log.session_missing": "后台静音：未找到本进程的音频会话",
+    "log.mute_failed": "后台静音：无法恢复音频会话的静音状态"
+  }
+}

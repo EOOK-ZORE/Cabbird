@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 #include <stdexcept>
@@ -81,7 +82,20 @@ public:
                 bool matches = true;
                 for (std::uint32_t i{}; i < types.size(); ++i)
                     if (r.TypeName(api.il2cpp_method_get_param(method, i)) != types[i]) { matches = false; break; }
-                if (matches) { Require(!found, std::string(name) + " method is ambiguous"); found = method; }
+                if (matches) {
+                    Require(!found, std::string(name) + " method is ambiguous");
+                    found = method;
+                    // IL2CPP invokes struct-declared instance methods on payload
+                    // storage. Inherited Object methods still receive the box.
+                    if (!isStatic) {
+                        for (auto* parent = owner; parent; parent = api.il2cpp_class_get_parent(parent)) {
+                            if (r.TypeName(api.il2cpp_class_get_type(parent)) == "System.ValueType") {
+                                value_receivers_[method] = true;
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         }
         Require(found != nullptr, std::string(name) + " method shape unavailable");
@@ -102,7 +116,12 @@ public:
     }
     Object* Invoke(const Runtime& r, const Method* method, Object* object = nullptr, void** args = nullptr) {
         Object* result{};
-        Require(r.Invoke(method, object, args, &result), "Native managed invocation failed");
+        auto* receiver = object;
+        if (object && value_receivers_.contains(method)) {
+            receiver = static_cast<Object*>(r.Functions().il2cpp_object_unbox(object));
+            Require(receiver != nullptr, "Value receiver storage unavailable");
+        }
+        Require(r.Invoke(method, receiver, args, &result), "Native managed invocation failed");
         return result;
     }
     template<class T> T Unbox(const Runtime& r, Object* boxed, const char* expected) {
@@ -169,14 +188,9 @@ public:
         auto* enumClass = r.Functions().il2cpp_object_get_class(enumerator.get());
         const auto* move = Resolve(r, enumClass, "MoveNext", "System.Boolean");
         const auto* current = Resolve(r, enumClass, "get_Current", element);
-        const auto* parent = r.Functions().il2cpp_class_get_parent(enumClass);
-        const bool valueType = parent && r.TypeName(r.Functions().il2cpp_class_get_type(const_cast<Class*>(parent))) == "System.ValueType";
-        const auto receiver = [&]() {
-            return valueType ? reinterpret_cast<Object*>(r.Functions().il2cpp_object_unbox(enumerator.get())) : enumerator.get();
-        };
-        while (Unbox<bool>(r, Invoke(r, move, receiver()), "System.Boolean")) {
+        while (Unbox<bool>(r, Invoke(r, move, enumerator.get()), "System.Boolean")) {
             Require(result.size() < 4096, "Managed enumeration is out of bounds");
-            result.emplace_back(r, Invoke(r, current, receiver()));
+            result.emplace_back(r, Invoke(r, current, enumerator.get()));
         }
         return result;
     }
@@ -184,6 +198,7 @@ private:
     std::map<std::string, Class*> classes_;
     using Key = std::tuple<Class*, std::string, std::string, std::vector<std::string>, bool>;
     std::map<Key, const Method*> methods_;
+    std::map<const Method*, bool> value_receivers_;
 };
 
 struct Vec3 { float x{}, y{}, z{}; };
@@ -210,7 +225,8 @@ public:
                                    std::int32_t* dispatchedSid = nullptr,
                                    int defaultMode = 0,
                                    std::function<bool(CabbirdIl2CppObjectV1*, std::string_view)> objectAccept = {},
-                                   bool hitCollections = false) {
+                                   bool hitCollections = false,
+                                   float hitDistance = 0.0f) {
         if (!PlayerValid(player)) return false;
         const auto* blocked = m.Resolve(r, m.Find(r, "Lens.Gameplay.Modules.Azur.WorldAdapter"),
             "IsBlockBattleByUI", "System.Boolean", {}, true);
@@ -223,19 +239,6 @@ public:
             "System.Collections.Generic.Dictionary<System.Int32,Azur.Gameplay.World.WorldInteract.WorldInteractObject>"));
         if (!dictionary.get()) return false;
         auto objects = m.Enumerate(r, m.CollectionValues(r, dictionary.get()), kInteraction);
-        // A chest also registers a hint object of its own. It is only a fallback: the game drops it
-        // beyond a fixed distance, and the object types know nothing about unloaded scenes.
-        std::vector<Vec3> chestHints;
-        if (defaultMode == 1) {
-            for (const auto& candidate : objects) {
-                auto* hint = candidate.get();
-                if (!hint) continue;
-                Root hintAction(r, m.Invoke(r, m.Member(r, hint, "GetAction", kAction), hint));
-                if (!hintAction.get()) continue;
-                if (m.Name(r, hintAction.get()).find("ChestTipsAction") == std::string::npos) continue;
-                chestHints.push_back(m.Value<Vec3>(r, hint, "GetWorldPosition", "UnityEngine.Vector3"));
-            }
-        }
         std::optional<NativeState> state;
         // Hint/default actions can remain registered after a successful native
         // call. Rotate the start so they cannot starve other loaded pickups.
@@ -253,39 +256,21 @@ public:
             const auto actionName = m.Name(r, action.get());
             if (!accept(actionName)) continue;
             const auto name = m.Name(r, action.get());
-            // The same object is not asked again right away: a chest or a reward page answers by
-            // opening something, and asking again on every tick makes its window flicker.
-            const auto objectSid = m.Value<std::int32_t>(r, object, "GetSID", "System.Int32");
-            // The same object is not asked again for a moment: a chest answers by opening something,
-            // and asking again on every tick makes its window flicker. The gathering nodes keep their
-            // own, much shorter rhythm.
-            const auto dispatchCooldown = name.ends_with(".HitCollectionAction") ? 300 : 3000;
-            if (objectSid == lastDispatchSid_ && GetTickCount64() - lastDispatchTick_ < dispatchCooldown)
-                continue;
             if (name == "Azur.Gameplay.World.WorldInteract.DefaultWorldInteractAction") {
                 if (!m.Value<bool>(r, object, "get_HasInteractionAction", "System.Boolean")) continue;
-                if (defaultMode == 1) {
-                    // The object type is the primary answer; the hint is the safety net for chests
-                    // whose object type is not in the list.
-                    bool isChest = objectAccept && objectAccept(object, actionName);
-                    for (std::size_t hintIndex{}; !isChest && hintIndex < chestHints.size(); ++hintIndex) {
-                        const auto& hint = chestHints[hintIndex];
-                        const auto dx = hint.x - point.x;
-                        const auto dy = hint.y - point.y;
-                        const auto dz = hint.z - point.z;
-                        if (dx * dx + dy * dy + dz * dz <= distance * distance) isChest = true;
-                    }
-                    if (!isChest) continue;
-                }
+                // Only a chest is taken from the default class; everything else it carries (a puzzle
+                // panel, a trigger) is left to the player.
+                if (defaultMode == 1 && (!objectAccept || !objectAccept(object, actionName))) continue;
             }
             // A node that needs one hit with the gathering tool answers its own button only by
             // starting the process: the damage step is asked from the unit behind it, and the server
             // decides the outcome.
             if (hitCollections && name.ends_with(".HitCollectionAction")) {
-                if (!m.Value<bool>(r, object, "get_CanTrigger", "System.Boolean")) continue;
-                // The server only accepts a hit from inside the gathering range, so asking from the
-                // pickup distance of the plugin would only be dropped.
-                const auto reach = std::min<double>(distance, 5.0);
+                // A hit in the middle of a swing restarts the animation, which shows as a stutter.
+                if (m.Field<std::int32_t>(r, action.get(), "m_InteractAnimProcessID", "System.Int32") != -1)
+                    continue;
+                // Gather nodes follow their own reach; the pickup distance is a different job.
+                const auto reach = hitDistance > 0.0f ? hitDistance : distance;
                 if (!InDistance(point, player, reach)) continue;
                 auto sid = m.Value<std::int32_t>(r, object, "GetSID", "System.Int32");
                 const auto now = GetTickCount64();
@@ -329,8 +314,6 @@ public:
                 lastHitTick_ = now;
                 // The rotation stays where it is: the same node is wanted again as soon as its
                 // cooldown allows, while the cooldown itself lets the other objects be seen.
-                lastDispatchSid_ = sid;
-                lastDispatchTick_ = GetTickCount64();
                 if (dispatchedSid) *dispatchedSid = sid;
                 return true;
             }
@@ -347,16 +330,12 @@ public:
                 // lifecycle-version checks and the graph's interaction callback.
                 m.Invoke(r, click_, object, args);
                 nextObject_ = (index + 1) % objects.size();
-                lastDispatchSid_ = sid;
-                lastDispatchTick_ = GetTickCount64();
                 if (dispatchedSid) *dispatchedSid = sid;
                 return true;
             }
             void* args[]{&sid};
             if (m.Value<bool>(r, manager.get(), "TryTriggerButtonClick", "System.Boolean", {"System.Int32"}, args)) {
                 nextObject_ = (index + 1) % objects.size();
-                lastDispatchSid_ = sid;
-                lastDispatchTick_ = GetTickCount64();
                 if (dispatchedSid) *dispatchedSid = sid;
                 return true;
             }
@@ -379,7 +358,14 @@ private:
             "get_ControllingEntity", kEntityHandle, {}, true);
         Root entity(r, m.Invoke(r, control));
         Require(entity.get() && m.Name(r, entity.get()) == kEntityHandle, "Controlling entity handle unavailable");
-        auto* value = r.Functions().il2cpp_object_unbox(entity.get());
+        auto* value = entity.get();
+        for (auto* kind = r.Functions().il2cpp_object_get_class(entity.get()); kind;
+             kind = r.Functions().il2cpp_class_get_parent(kind)) {
+            if (r.TypeName(r.Functions().il2cpp_class_get_type(kind)) == "System.ValueType") {
+                value = static_cast<Object*>(r.Functions().il2cpp_object_unbox(entity.get()));
+                break;
+            }
+        }
         Require(value != nullptr, "Controlling entity handle storage unavailable");
         const auto* battle = m.Resolve(r, m.Find(r, "Lens.Gameplay.Modules.BigWorld.BattleManager"),
             "IsInBattle", "System.Boolean", {kEntityHandle}, true);
@@ -420,9 +406,6 @@ private:
     std::int32_t clickReason_{};
     std::size_t nextObject_{};
     // One hit per node per moment: the same node would otherwise be asked on every tick.
-    // The object that was dispatched last, so it is not asked again while the game answers it.
-    std::int32_t lastDispatchSid_{};
-    std::uint64_t lastDispatchTick_{};
     std::int32_t lastHitSid_{};
     std::uint64_t lastHitTick_{};
 };
@@ -458,7 +441,15 @@ inline std::uintptr_t Native(const CabbirdUnityMetadataServiceV1* metadata, cons
         StringView("GameAssembly.dll"), StringView(owner), StringView(method), StringView(result), types.data(), types.size()};
     CabbirdUnityMethodResultV1 output{sizeof(output)};
     const auto status = metadata->resolve_method(metadata->user, &request, &output);
-    Require(Succeeded(status) && output.address, std::string(owner) + '.' + method + " native entry unavailable");
+    if (!Succeeded(status) || !output.address) {
+        auto message = std::string(owner) + '.' + method + " native entry unavailable (resolve_method code=" +
+            std::to_string(status.code) + ')';
+        if (status.message.data && status.message.size) {
+            message += ": ";
+            message.append(status.message.data, status.message.size);
+        }
+        throw std::runtime_error(message);
+    }
     return output.address;
 }
 inline void Install(const CabbirdHookServiceV1* hooks, Hook& slot, std::uintptr_t target, void* detour, const char* label) {

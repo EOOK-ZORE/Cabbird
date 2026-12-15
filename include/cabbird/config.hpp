@@ -4,6 +4,8 @@
 
 #include "cabbird/i18n.hpp"
 
+#include "cabbird/obfuscated_literal.hpp"
+
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -27,7 +29,7 @@ struct SymbolConfig {
 };
 
 struct AnalyzerConfig {
-    std::wstring pipe_prefix{L"Cabbird"};
+    std::wstring pipe_prefix;
     std::size_t max_scan_results{1024};
     std::vector<SymbolConfig> symbols;
 

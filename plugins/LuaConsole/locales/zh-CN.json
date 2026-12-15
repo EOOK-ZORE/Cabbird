@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "messages": {
+    "window.title": "Lua 脚本",
+    "plugin.description": "在游戏 Lua VM 中运行插件存储目录里的本地脚本",
+    "script.file": "脚本文件",
+    "action.run": "运行",
+    "action.stop": "取消待执行脚本",
+    "error.read": "无法读取插件存储目录里的脚本",
+    "error.large": "脚本超过 1 MiB",
+    "error.encoding": "请将脚本保存为 UTF-8",
+    "error.schedule": "无法提交脚本读取任务",
+    "error.runtime": "无法在游戏 Lua VM 中执行脚本"
+  }
+}

@@ -358,12 +358,14 @@ CabbirdStatusV1 CABBIRD_CALL RestoreWork(void* raw, const CabbirdIl2CppApiV1* ap
     } catch (...) { return Status(CABBIRD_STATUS_V1_FAILED); }
 }
 CabbirdStatusV1 CABBIRD_CALL Cleanup(void* raw) noexcept {
-    auto& c = *static_cast<Context*>(raw);
-    c.running.store(false);
-    if (!c.owned.unique) return Ok();
-    const auto status = c.il2cpp->with_runtime(c.il2cpp->user, RestoreWork, &c);
-    if (!Succeeded(status)) LogOnce(c, 4, "log.restore", "God Mode: the owned invincibility element could not be removed.");
-    return status;
+    try {
+        auto& c = *static_cast<Context*>(raw);
+        c.running.store(false);
+        if (!c.owned.unique) return Ok();
+        const auto status = c.il2cpp->with_runtime(c.il2cpp->user, RestoreWork, &c);
+        if (!Succeeded(status)) LogOnce(c, 4, "log.restore", "God Mode: the owned invincibility element could not be removed.");
+        return status;
+    } catch (...) { return Status(CABBIRD_STATUS_V1_FAILED); }
 }
 void CABBIRD_CALL Update(void* raw, double) noexcept {
     auto& c = *static_cast<Context*>(raw);

@@ -31,6 +31,17 @@ public:
     virtual bool ApplyQueued() noexcept { return true; }
 };
 
+// Host-owned non-code hook source (for example verified Unity dispatch slots).
+// Operations never invoke plugin code and keep their source alive until Remove.
+class HookOperations {
+public:
+    virtual ~HookOperations() = default;
+    virtual bool Enable() noexcept = 0;
+    virtual bool Disable() noexcept = 0;
+    virtual bool Remove() noexcept = 0;
+    virtual bool Refresh() noexcept = 0;
+};
+
 [[nodiscard]] std::unique_ptr<HookBackend> CreateMinHookBackend();
 
 struct HookRecordView {
@@ -54,6 +65,9 @@ public:
     bool Create(
         std::string owner, std::uint64_t generation, std::string label,
         void* target, void* detour, void** original);
+    bool CreateManaged(std::string owner, std::uint64_t generation, std::string label,
+                       void* identity, std::shared_ptr<HookOperations> operations);
+    bool Refresh(std::string_view owner, std::uint64_t generation, void* target) noexcept;
     bool Enable(std::string_view owner, std::uint64_t generation, void* target) noexcept;
     bool EnableOwner(std::string_view owner, std::uint64_t generation) noexcept;
     bool DisableOwner(std::string_view owner, std::uint64_t generation) noexcept;

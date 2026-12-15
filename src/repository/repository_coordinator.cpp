@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/repository_coordinator.hpp"
 
 #include "cabbird/artifact_crypto.hpp"
@@ -496,7 +497,7 @@ private:
             : options_.runtime_root / options_.plugin_directory;
     }
     [[nodiscard]] std::filesystem::path TransactionDirectory() const {
-        return PluginDirectory().parent_path() / L".cabbird-plugin-transactions";
+        return PluginDirectory().parent_path() / CABBIRD_TEXT(L".cabbird-plugin-transactions");
     }
 
     // Enabled, non-empty channel URLs. Callers must either hold mutex_ or run

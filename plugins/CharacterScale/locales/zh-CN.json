@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "messages": {
+    "plugin.description": "通过设置角色根节点的 UnityEngine.Transform.localScale 放大或缩小当前受控角色的模型，可用滑块、精确输入或方向键调整且无上限，可让相机随模型一起后退以保持屏幕上的大小；每个被缩放的模型各自记住原始尺寸，拍照模式与大世界互不叠加；窗口快捷键默认不绑定，关闭或停止插件时恢复原始尺寸",
+    "window.title": "角色模型放大",
+    "settings.enabled": "放大角色模型",
+    "settings.factor": "模型倍率（滑块）",
+    "settings.factor_exact": "精确倍率",
+    "settings.camera": "相机随模型后退",
+    "settings.reset": "恢复原始尺寸",
+    "status.unavailable": "角色模型服务不可用",
+    "status.camera_unavailable": "此版本无法启用相机跟随",
+    "log.apply_failed": "角色模型放大设置缩放失败",
+    "log.restore_failed": "角色模型恢复原始尺寸失败",
+    "log.save_failed": "角色模型设置无法排队保存",
+    "log.draw_failed": "角色模型窗口更新失败",
+    "log.camera_failed": "角色模型无法启用相机跟随",
+    "log.camera_enabled": "角色模型放大：相机跟随已启用，相机后退 {0} 米",
+    "log.camera_idle": "角色模型放大：LateUpdate 后钩子已安装，但未在游戏线程上运行任何一次",
+    "log.camera_not_installed": "角色模型放大：LateUpdate 后钩子未能安装，相机跟随无法运行",
+    "status.camera_conflict": "相机跟随已停用：另一个插件占用了 LateUpdate 后的钩子",
+    "hotkey.toggle": "窗口快捷键：{0}",
+    "hotkey.clear": "清除快捷键",
+    "hotkey.none": "未绑定",
+    "hotkey.capture": "按下按键…",
+    "hotkey.error": "无法绑定该快捷键，可能已被占用",
+    "settings.arrows": "方向键可调整倍率"
+  }
+}

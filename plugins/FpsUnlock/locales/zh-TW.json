@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "hotkeys.unavailable": "此快捷鍵無法使用，請改用其他組合",
+    "plugin.description": "解除影格率上限並關閉垂直同步，重新啟動後保留目標 FPS 與啟用狀態",
+    "window.title": "影格率解鎖",
+    "settings.enabled": "解鎖影格率",
+    "settings.fps": "目標 FPS（0 表示不限制）",
+    "settings.reset": "重置為正常",
+    "log.apply_failed": "影格率解鎖設定目標影格率失敗",
+    "log.restore_failed": "影格率解鎖恢復正常影格率失敗",
+    "log.save_failed": "影格率解鎖設定無法排隊儲存",
+    "log.draw_failed": "影格率解鎖視窗更新失敗",
+    "hotkeys.title": "快捷鍵",
+    "hotkeys.listening": "請按下快捷鍵…",
+    "hotkeys.clear": "清除",
+    "hotkeys.control": "Ctrl",
+    "hotkeys.shift": "Shift",
+    "hotkeys.alt": "Alt",
+    "hotkeys.super": "Win",
+    "hotkeys.hold": "按住",
+    "hotkeys.unbound": "未綁定",
+    "hotkeys.key-code": "按鍵 {0}",
+    "hotkeys.mouse": "滑鼠 {0}",
+    "settings.unlimited": "不限制 FPS"
+  }
+}

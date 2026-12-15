@@ -2,6 +2,7 @@
 #include "cabbird/scoped_platform_services.hpp"
 
 #include "cabbird/hook_manager.hpp"
+#include "cabbird/unity_method_hook.hpp"
 #include "cabbird/reliable_storage.hpp"
 #include "cabbird/signature_updater.hpp"
 #include "cabbird/thread_local_value.hpp"
@@ -41,6 +42,7 @@ constexpr std::size_t kMaximumSchemaBytes = 256U * 1024U;
 constexpr std::size_t kMaximumCallbackOutputBytes = 1024U * 1024U;
 
 ThreadLocalObject<std::string> g_layout_diagnostic;
+ThreadLocalObject<std::string> g_method_hook_diagnostic;
 
 CabbirdStatusV1 Status(const std::uint32_t code, const char* message = nullptr) noexcept {
     return {code, 0, {message, message == nullptr ? 0U : std::strlen(message)}};
@@ -1624,6 +1626,101 @@ CabbirdStatusV1 ScopedPlatformServices::CreateHook(
         }
         return Status(CABBIRD_STATUS_V1_FAILED, "hook creation failed");
     }
+}
+
+CabbirdStatusV1 ScopedPlatformServices::CreateUnityMethodHook(
+    const ScopedPluginServiceOwner& owner,
+    const CabbirdUnityMethodHookRequestV1* request,
+    CabbirdUnityMethodHookInfoV1* info) noexcept {
+    if (!owner.scope || !request || request->struct_size < sizeof(*request) ||
+        !info || info->struct_size < sizeof(*info) || !request->detour || !request->passthrough ||
+        !request->label.data || !IsSafeToken({request->label.data, request->label.size}) ||
+        (request->abi_evidence.size && (!request->abi_evidence.data ||
+            !IsSafeToken({request->abi_evidence.data, request->abi_evidence.size}))))
+        return InvalidArgument("method hook request is invalid");
+    *info = {sizeof(*info)};
+    std::shared_ptr<Impl::HookState> state;
+    try {
+        UnityMethodHookPlan plan;
+        auto& error = g_method_hook_diagnostic.Get();
+        const auto prepared = PrepareUnityMethodHook(*request, plan, error);
+        if (prepared.code != CABBIRD_STATUS_V1_OK)
+            return Status(prepared.code, error.empty() ? "method hook preparation failed" : error.c_str());
+        if (!plan.operations) {
+            CabbirdHookRequestV1 native{sizeof(native), CABBIRD_HOOK_V1_FUNCTION,
+                reinterpret_cast<std::uintptr_t>(plan.identity), request->detour, request->label};
+            const auto created = CreateHook(owner, &native, request->passthrough, &info->handle);
+            info->original = *request->passthrough;
+            return created;
+        }
+        state = std::make_shared<Impl::HookState>();
+        state->owner = owner;
+        state->target = reinterpret_cast<std::uintptr_t>(plan.identity);
+        state->token = owner.scope->Register(PluginResourceKind::Hook,
+            "method-hook:" + std::string(request->label.data, request->label.size),
+            [this, state] { RemoveHook(*impl_, state, DefaultHookRemovalDeadline()); });
+        if (!state->token) return Status(CABBIRD_STATUS_V1_UNAVAILABLE, "plugin scope is stopping");
+        bool enabled{};
+        {
+            std::scoped_lock removal_lock(state->removal_mutex);
+            {
+                std::scoped_lock lock(impl_->mutex_);
+                impl_->hooks_by_token_.emplace(state->token, state);
+            }
+            if (impl_->hooks_ && impl_->hooks_->CreateManaged(owner.scope->Owner(), owner.scope->Generation(),
+                    std::string(request->label.data, request->label.size), plan.identity, std::move(plan.operations))) {
+                state->installed = true;
+                info->flags = plan.flags;
+                info->original = reinterpret_cast<std::uintptr_t>(plan.original);
+                *request->passthrough = info->original;
+                info->handle = {state->token, owner.scope->Generation()};
+                enabled = impl_->hooks_->Enable(owner.scope->Owner(), owner.scope->Generation(), plan.identity);
+            }
+        }
+        if (!enabled) {
+            const bool removed = RemoveHook(*impl_, state, DefaultHookRemovalDeadline());
+            if (removed) static_cast<void>(owner.scope->Release(state->token));
+            return Status(removed ? CABBIRD_STATUS_V1_CONFLICT : CABBIRD_STATUS_V1_FAILED,
+                removed ? "method hook identity conflicts with another owner" : "method hook cleanup failed");
+        }
+        return Status(CABBIRD_STATUS_V1_OK);
+    } catch (...) {
+        if (state && state->token && RemoveHook(*impl_, state, DefaultHookRemovalDeadline()))
+            static_cast<void>(owner.scope->Release(state->token));
+        return Status(CABBIRD_STATUS_V1_FAILED, "method hook creation failed");
+    }
+}
+
+CabbirdStatusV1 ScopedPlatformServices::RefreshUnityMethodHook(
+    const ScopedPluginServiceOwner& owner, CabbirdGenerationHandleV1 handle) noexcept {
+    const auto admission = RefreshUnityMethodHookDomain();
+    if (admission.code != CABBIRD_STATUS_V1_OK) return admission;
+    std::shared_ptr<Impl::HookState> state;
+    {
+        std::scoped_lock lock(impl_->mutex_);
+        const auto found = impl_->hooks_by_token_.find(handle.id);
+        if (found != impl_->hooks_by_token_.end()) state = found->second;
+    }
+    if (!Owns(state, owner, handle)) return Status(CABBIRD_STATUS_V1_NOT_FOUND, "method hook handle is stale");
+    std::scoped_lock removal_lock(state->removal_mutex);
+    return impl_->hooks_ && impl_->hooks_->Refresh(owner.scope->Owner(), owner.scope->Generation(),
+            reinterpret_cast<void*>(state->target))
+        ? Status(CABBIRD_STATUS_V1_OK)
+        : Status(CABBIRD_STATUS_V1_UNAVAILABLE, "method dispatch ownership changed");
+}
+
+CabbirdStatusV1 ScopedPlatformServices::WithUnityMethodHookRuntime(
+    const ScopedPluginServiceOwner& owner, CabbirdGenerationHandleV1 callback_lease,
+    CabbirdIl2CppCallbackV2 callback, void* callback_user) noexcept {
+    if (!callback || !owner.scope) return InvalidArgument("runtime callback is invalid");
+    {
+        std::scoped_lock lock(impl_->mutex_);
+        const auto found = impl_->hook_leases_.find(callback_lease.id);
+        if (found == impl_->hook_leases_.end() || callback_lease.generation != owner.scope->Generation() ||
+            !SameOwner(found->second.owner, owner))
+            return Status(CABBIRD_STATUS_V1_NOT_FOUND, "hook callback lease is stale");
+    }
+    return InvokeUnityMethodHookRuntime(callback, callback_user);
 }
 
 CabbirdStatusV1 ScopedPlatformServices::ReleaseHook(

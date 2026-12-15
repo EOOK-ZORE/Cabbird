@@ -58,7 +58,7 @@ void BindUnityDiagnostics(
         }
         document.methods.reserve(current.unity_methods.size());
         for (const auto& method : current.unity_methods) {
-            document.methods.push_back({method.key, method.bound, method.how});
+            document.methods.push_back({method.key, method.bound, method.how, method.attempted});
         }
         return BuildUnityCompatibilitySnapshot(document);
     };

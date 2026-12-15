@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "window.title": "宿舍外觀外穿",
+    "plugin.description": "角色在宿舍以外也穿宿舍裡的形象，只在本機顯示",
+    "enabled": "在宿舍以外穿宿舍形象",
+    "error": "錯誤：{0}"
+  }
+}

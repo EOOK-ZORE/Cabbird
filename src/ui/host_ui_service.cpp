@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/liquid_glass.hpp"
 #include "cabbird/host_ui_service.hpp"
 #include "cabbird/cabbird_ui_theme.hpp"
@@ -251,7 +252,7 @@ void DrawPluginWindowDragRegion(ImGuiWindow& window, const ImRect& bounds, const
     if (!movable || bounds.GetWidth() <= 0.0F) return;
     bool hovered{};
     bool held{};
-    const ImGuiID id = window.GetID("#CABBIRD_PLUGIN_WINDOW_DRAG");
+    const ImGuiID id = window.GetID(CABBIRD_TEXT("#CABBIRD_PLUGIN_WINDOW_DRAG").c_str());
     ImGui::KeepAliveID(id);
     const bool pressed = ImGui::ButtonBehavior(
         bounds, id, &hovered, &held,
@@ -303,7 +304,7 @@ bool DrawPluginWindowChrome(
     if (DrawPluginWindowChromeButton(window,
             ImRect(Offset(origin, collapse_x, 6.0F),
                 Offset(origin, collapse_x + kPluginWindowActionSize, 6.0F + kPluginWindowActionSize)),
-            "#CABBIRD_PLUGIN_WINDOW_COLLAPSE",
+            CABBIRD_TEXT("#CABBIRD_PLUGIN_WINDOW_COLLAPSE").c_str(),
             IsPluginWindowCollapsed(state) ? PluginWindowChromeGlyph::ChevronUp
                                            : PluginWindowChromeGlyph::ChevronDown,
             collapse_tooltip,
@@ -324,7 +325,7 @@ bool DrawPluginWindowChrome(
     if (DrawPluginWindowChromeButton(window,
             ImRect(Offset(origin, pin_x, 6.0F),
                 Offset(origin, pin_x + kPluginWindowActionSize, 6.0F + kPluginWindowActionSize)),
-            "#CABBIRD_PLUGIN_WINDOW_PIN", PluginWindowChromeGlyph::Pin,
+            CABBIRD_TEXT("#CABBIRD_PLUGIN_WINDOW_PIN").c_str(), PluginWindowChromeGlyph::Pin,
             state.pinned ? "Remove from top" : "Keep above other plugin windows", true, state.pinned)) {
         state.pinned = !state.pinned;
         if (SynchronizePluginWindowHostCollapse(state, window)) {
@@ -335,7 +336,7 @@ bool DrawPluginWindowChrome(
     if (DrawPluginWindowChromeButton(window,
             ImRect(Offset(origin, close_x, 6.0F),
                 Offset(origin, close_x + kPluginWindowActionSize, 6.0F + kPluginWindowActionSize)),
-            "#CABBIRD_PLUGIN_WINDOW_CLOSE", PluginWindowChromeGlyph::Close,
+            CABBIRD_TEXT("#CABBIRD_PLUGIN_WINDOW_CLOSE").c_str(), PluginWindowChromeGlyph::Close,
             open != nullptr ? "Close window" : "This window cannot be closed", open != nullptr)) {
         *open = 0;
     }
@@ -556,7 +557,7 @@ int CABBIRD_CALL BeginWindow(
     // an opaque palette fill otherwise. Its scrolling child adds no second
     // surface, including when the caller explicitly requests NoBackground.
     const bool body_visible = ImGui::BeginChild(
-        "##cabbird-plugin-window-body", ImVec2(0.0F, 0.0F),
+        CABBIRD_TEXT("##cabbird-plugin-window-body").c_str(), ImVec2(0.0F, 0.0F),
         body_flags, ImGuiWindowFlags_NoBackground);
     ImGui::PopStyleVar();
     g_host_ui_window_scopes.Get().back().plugin_body_child_open = true;
@@ -1484,13 +1485,17 @@ const CabbirdUiServiceV1* HostUiServiceTable() noexcept {
 }
 
 void SetHostUiMenusCollapsed(bool collapsed) noexcept {
+    if (collapsed && g_plugin_draw_suppressed.load()) return;
     g_menus_collapsed.store(collapsed);
     g_menu_state_pending.store(true);
 }
 
 bool HostUiMenusCollapsed() noexcept { return g_menus_collapsed.load(); }
 
-void SetHostUiAllHidden(bool hidden) noexcept { g_all_hidden.store(hidden); }
+void SetHostUiAllHidden(bool hidden) noexcept {
+    if (hidden && g_plugin_draw_suppressed.load()) return;
+    g_all_hidden.store(hidden);
+}
 
 bool HostUiAllHidden() noexcept { return g_all_hidden.load(); }
 
@@ -1543,11 +1548,15 @@ void SetHostUiCurrentWindowLocked(const bool locked) noexcept {
 }
 
 void SetHostUiPluginDrawSuppressed(const bool suppressed) noexcept {
-    g_plugin_draw_suppressed.store(suppressed);
+    const bool was_suppressed = g_plugin_draw_suppressed.exchange(suppressed);
+    if (suppressed && !was_suppressed) {
+        SetHostUiAllHidden(false);
+        SetHostUiMenusCollapsed(false);
+    }
 }
 
 bool HostUiPluginDrawSuppressed() noexcept {
-    return g_all_hidden.load() || g_plugin_draw_suppressed.load();
+    return g_plugin_draw_suppressed.load();
 }
 
 void PrepareHostUiFrame() noexcept {

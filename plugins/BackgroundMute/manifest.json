@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 2,
+  "id": "cabbird.background-mute",
+  "name": "Background Mute",
+  "author": "Cabbird",
+  "license": "AGPL-3.0-only",
+  "version": "1.0.0",
+  "description": "Mutes this process's audio while the game window is not in the foreground, and restores the audio when the game returns to the foreground or the plugin is disabled.",
+  "entry": "plugin.dll",
+  "api": {
+    "major": 1,
+    "minMinor": 0,
+    "maxMinor": 0
+  },
+  "games": [
+    "ap"
+  ],
+  "builds": [
+    "ap-*"
+  ],
+  "loadPhase": "game-ready",
+  "services": [
+    {
+      "id": "cabbird.localization",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.core",
+      "minVersion": 1,
+      "optional": true
+    }
+  ],
+  "capabilities": [
+    "ui"
+  ]
+}

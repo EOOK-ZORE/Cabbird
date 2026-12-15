@@ -63,6 +63,14 @@
     {
       "id": "cabbird.unity.il2cpp",
       "minVersion": 1
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.game-lifecycle",
+      "minVersion": 1
     }
   ],
   "capabilities": [
@@ -75,6 +83,7 @@
     "json",
     "unity-player-snapshot",
     "unity-metadata",
-    "unity-il2cpp"
+    "unity-il2cpp",
+    "input"
   ]
 }

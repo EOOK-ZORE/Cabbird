@@ -58,8 +58,8 @@
 ## 5. 「可用」页签是空的 / 第三方插件装不上
 
 1. 随包的 [`config/plugin-repositories.json`](../../config/plugin-repositories.json)
-   **默认 `enabled: false` 且没有源**——先到 **设置 → 第三方插件** 启用并添加源；
-2. 链接必须是 **HTTPS**，否则界面直接拒绝（`插件源链接必须使用 HTTPS。`）；
+   默认启用并预置 [Cabbird 插件源](https://raw.githubusercontent.com/CabbirdAP/Cabbird/main/pluginmaster.json)；升级保留旧配置，需在 **插件 → 第三方插件** 检查总开关、源开关和地址，再刷新目录；
+2. 链接必须是返回 JSON 数组的 **HTTPS 直链**，不能使用 GitHub 仓库首页；源尚未收录插件时列表也会为空；
 3. 出现 `第三方插件服务尚未就绪` / `提供者不可用` 时，是宿主侧的仓储服务没有发布，
    不是链接写错；
 4. 缓存目录只能浏览（`缓存目录仅供浏览`），刷新失败时界面会显示失败原因。
@@ -99,6 +99,11 @@ CLI 随 Tools 组件提供，也可从构建树运行。`cabbird_inject.exe` 仅
 
 ## 8. FAQ
 
+- **Smooth Motion / 第三方帧生成失效或帧率不稳？** 更新后使用默认的 `Embedded=1` 验证，
+  日志应包含 `discovery_driver=warp` 和内嵌就绪行的 `contextProtected=1`。
+  `dxgi_present_hooks=1` 只表示 Hook 已安装，不能单凭它判断帧生成是否生效。
+  `Embedded=0` 使用独立 DX11 窗口，并不是帧生成兼容开关。不同帧生成组件与驱动组合仍需实测，
+  反馈时附上组件名称、驱动版本、帧生成状态指示和日志。
 - **按 `Insert` 没反应？** 见第 2 节第 1 条；也可能是界面被折叠锁定。
 - **Cabbird 会和别的工具冲突吗？** Cabbird 不加载 `UE4SS.dll`，也不依赖代理 DLL。
   但**同一个游戏进程里跑两个做同样 hook 的工具**仍然会互相踩。

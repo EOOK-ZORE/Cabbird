@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "locale": "zh-CN",
   "messages": {
+    "hotkeys.unavailable": "请选择其他快捷键",
     "plugin.description": "通过设置 UnityEngine.Time.timeScale 缩放全局游戏速度，倍率与开关状态重启后保留",
     "window.title": "全局速度",
     "settings.enabled": "缩放全局速度",
@@ -10,6 +11,17 @@
     "log.apply_failed": "全局速度设置时间缩放失败",
     "log.restore_failed": "全局速度恢复正常时间缩放失败",
     "log.save_failed": "全局速度设置无法排队保存",
-    "log.draw_failed": "全局速度窗口更新失败"
+    "log.draw_failed": "全局速度窗口更新失败",
+    "hotkeys.title": "快捷键",
+    "hotkeys.listening": "按下按键",
+    "hotkeys.clear": "清除",
+    "hotkeys.control": "Ctrl",
+    "hotkeys.shift": "Shift",
+    "hotkeys.alt": "Alt",
+    "hotkeys.super": "Win",
+    "hotkeys.hold": "按住",
+    "hotkeys.unbound": "未绑定",
+    "hotkeys.key-code": "按键 {0}",
+    "hotkeys.mouse": "鼠标 {0}"
   }
 }

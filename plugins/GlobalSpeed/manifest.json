@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
-  "id": "cabbird.global-speed",
+  "id": "uiharu.global-speed",
   "name": "Global Speed",
-  "author": "Cabbird",
+  "author": "Uiharu",
   "license": "AGPL-3.0-only",
   "version": "1.0.0",
   "description": "Scales global game speed by setting UnityEngine.Time.timeScale while enabled. The factor and enabled state persist across restarts.",
@@ -20,20 +20,50 @@
   ],
   "loadPhase": "game-ready",
   "services": [
-    { "id": "cabbird.ui", "minVersion": 1 },
-    { "id": "cabbird.localization", "minVersion": 1 },
-    { "id": "cabbird.config", "minVersion": 1 },
-    { "id": "cabbird.scheduler", "minVersion": 1 },
-    { "id": "cabbird.window", "minVersion": 1 },
-    { "id": "cabbird.unity.il2cpp", "minVersion": 1 },
-    { "id": "cabbird.game-lifecycle", "minVersion": 1 },
-    { "id": "cabbird.core", "minVersion": 1, "optional": true }
+    {
+      "id": "cabbird.ui",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.localization",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.config",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.scheduler",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.window",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.unity.il2cpp",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.game-lifecycle",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.core",
+      "minVersion": 1,
+      "optional": true
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
+    }
   ],
   "capabilities": [
     "ui",
     "configuration",
     "scheduler",
     "ui-window",
-    "unity-il2cpp"
+    "unity-il2cpp",
+    "input"
   ]
 }

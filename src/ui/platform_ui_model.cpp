@@ -285,17 +285,16 @@ RepositoryPluginInstallState ResolveRepositoryPluginInstallState(
 }
 
 void UnityCompatibilitySnapshot::NormalizeLevel() noexcept {
-    // No id list: `Supported` is tied to the rows this snapshot actually carries.  An
-    // empty matrix is never Supported -- "nothing was declared" is not "everything
-    // worked", and reporting the second for the first is the failure this rule exists to
-    // prevent.
     bool any_available = false;
-    bool all_validated = !features.empty();
+    bool any_attempted = false;
+    bool all_validated = true;
     for (const auto& feature : features) {
+        if (!feature.attempted) continue;
+        any_attempted = true;
         any_available = any_available || feature.available;
         all_validated = all_validated && feature.available && feature.validated;
     }
-    if (level == UnityCompatibilityLevel::Supported && !all_validated) {
+    if (level == UnityCompatibilityLevel::Supported && (!any_attempted || !all_validated)) {
         level = any_available ? UnityCompatibilityLevel::Partial : UnityCompatibilityLevel::CoreOnly;
     }
     if (level == UnityCompatibilityLevel::Partial && !any_available) {
@@ -633,10 +632,12 @@ UnityCompatibilitySnapshot BuildUnityCompatibilitySnapshot(
     }
 
     result.features.reserve(document.methods.size());
+    std::size_t attempted = 0;
     std::size_t bound = 0;
     for (const auto& method : document.methods) {
         UnityFeatureSnapshot feature;
         feature.id = method.id;
+        feature.attempted = method.attempted;
         feature.available = method.bound;
         // A reported binding is already verified: the metadata route hands back the live
         // MethodInfo's own pointer, and the profile route re-reads the recorded prologue
@@ -644,27 +645,29 @@ UnityCompatibilitySnapshot BuildUnityCompatibilitySnapshot(
         // the same fact -- and an unbound method carries the reason instead.
         feature.validated = method.bound;
         feature.reason = method.how;
-        if (method.bound) ++bound;
+        if (method.attempted) {
+            ++attempted;
+            if (method.bound) ++bound;
+        }
         result.features.push_back(std::move(feature));
     }
 
     if (result.features.empty()) {
         result.level = UnityCompatibilityLevel::CoreOnly;
         result.reason = "the Unity profile declares no methods";
-    } else if (bound == result.features.size()) {
+    } else if (attempted == 0) {
+        result.level = UnityCompatibilityLevel::Unknown;
+        result.reason = "the Unity profile loaded without an attempted binding";
+    } else if (bound == attempted) {
         result.level = UnityCompatibilityLevel::Supported;
-        result.reason = "every method the Unity profile declares is bound";
+        result.reason = "every attempted Unity profile binding is verified";
     } else if (bound != 0) {
         result.level = UnityCompatibilityLevel::Partial;
-        result.reason = "some methods the Unity profile declares are not bound";
+        result.reason = "some attempted Unity profile bindings failed";
     } else {
         result.level = UnityCompatibilityLevel::CoreOnly;
         result.reason = "the Unity profile loaded without a bound method";
     }
-    // NormalizeLevel() is deliberately NOT called here.  Its job is to hold `Supported`
-    // down when a row that EXISTS is not validated, and this builder has already applied
-    // exactly that rule by counting bound methods.  Calling it would be a second opinion
-    // on the same facts.
     return result;
 }
 

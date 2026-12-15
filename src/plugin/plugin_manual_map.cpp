@@ -2,9 +2,11 @@
 
 #include <Windows.h>
 #include <intrin.h>
+#include <winternl.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -290,6 +292,251 @@ template <typename T>
     return read ? PAGE_READONLY : PAGE_NOACCESS;
 }
 
+using NtCreateSectionFn = NTSTATUS(NTAPI*)(
+    PHANDLE, ACCESS_MASK, void*, PLARGE_INTEGER, ULONG, ULONG, HANDLE);
+using NtMapViewOfSectionFn = NTSTATUS(NTAPI*)(
+    HANDLE, HANDLE, void**, ULONG_PTR, SIZE_T, PLARGE_INTEGER, PSIZE_T, ULONG, ULONG, ULONG);
+using NtUnmapViewOfSectionFn = NTSTATUS(NTAPI*)(HANDLE, void*);
+
+constexpr ACCESS_MASK kImageSectionAccess = 0x000F001FUL;
+constexpr ULONG kImageSectionCommit = 0x08000000UL;
+constexpr ULONG kImageViewUnmap = 2;
+
+std::atomic<std::uint64_t> g_placement_entropy{0};
+
+std::size_t PageBytes() noexcept {
+    SYSTEM_INFO system{};
+    GetNativeSystemInfo(&system);
+    return system.dwPageSize == 0 ? 0x1000 : static_cast<std::size_t>(system.dwPageSize);
+}
+
+std::uint64_t NextEntropy() noexcept {
+    std::uint64_t current = g_placement_entropy.load(std::memory_order_relaxed);
+    for (;;) {
+        std::uint64_t base = current;
+        if (base == 0) {
+            LARGE_INTEGER counter{};
+            QueryPerformanceCounter(&counter);
+            base =
+                static_cast<std::uint64_t>(counter.QuadPart) ^
+                (static_cast<std::uint64_t>(GetTickCount64()) << 17) ^
+                (static_cast<std::uint64_t>(GetCurrentThreadId()) << 41) ^
+                reinterpret_cast<std::uintptr_t>(&counter);
+            if (base == 0) base = 0x9e3779b97f4a7c15ULL;
+        }
+        const std::uint64_t next =
+            base * 6364136223846793005ULL + 1442695040888963407ULL;
+        if (g_placement_entropy.compare_exchange_weak(
+                current, next, std::memory_order_relaxed, std::memory_order_relaxed)) {
+            return next + (next >> 31);
+        }
+    }
+}
+
+std::size_t RandomPages(std::size_t maximum) noexcept {
+    if (maximum == 0) return 0;
+    return static_cast<std::size_t>(NextEntropy() % (maximum + 1));
+}
+
+struct PlaceholderGuard final {
+    std::array<void*, 4> blocks{};
+    std::size_t count{};
+
+    ~PlaceholderGuard() { Release(); }
+
+    void Reserve() noexcept {
+        if (count >= blocks.size()) return;
+        const std::size_t pages = 2 + RandomPages(62);
+        if (void* block = VirtualAlloc(
+                nullptr, pages * PageBytes(), MEM_RESERVE, PAGE_NOACCESS);
+            block != nullptr) {
+            blocks[count++] = block;
+        }
+    }
+
+    void Release() noexcept {
+        for (std::size_t index = 0; index < count; ++index) {
+            if (blocks[index] != nullptr) {
+                static_cast<void>(VirtualFree(blocks[index], 0, MEM_RELEASE));
+                blocks[index] = nullptr;
+            }
+        }
+        count = 0;
+    }
+};
+
+[[nodiscard]] bool MapImageSection(
+    std::size_t image_size, std::size_t padding_size, void*& base, HANDLE& section,
+    std::string& failure) {
+    const std::size_t page = PageBytes();
+    const std::size_t aligned_image_size =
+        image_size == 0 ? 0 : ((image_size + page - 1) / page) * page;
+    if (aligned_image_size < image_size ||
+        padding_size > (std::numeric_limits<std::size_t>::max)() - aligned_image_size) {
+        failure = "plugin image mapping size overflow";
+        return false;
+    }
+    const std::size_t size = aligned_image_size + padding_size;
+    const auto create_section = reinterpret_cast<NtCreateSectionFn>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtCreateSection"));
+    const auto map_view = reinterpret_cast<NtMapViewOfSectionFn>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtMapViewOfSection"));
+    if (create_section == nullptr || map_view == nullptr) {
+        failure = "ntdll image section entry points are unavailable";
+        return false;
+    }
+    LARGE_INTEGER maximum{};
+    maximum.QuadPart = static_cast<LONGLONG>(size);
+    HANDLE created{};
+    NTSTATUS status = create_section(
+        &created, kImageSectionAccess, nullptr, &maximum,
+        PAGE_EXECUTE_READWRITE, kImageSectionCommit, nullptr);
+    if (status < 0 || created == nullptr) {
+        failure = "plugin image section could not be created (ntstatus=" +
+            std::to_string(static_cast<long>(status)) + ")";
+        return false;
+    }
+    void* view{};
+    SIZE_T mapped{};
+    status = map_view(
+        created, GetCurrentProcess(), &view, 0, 0, nullptr, &mapped,
+        kImageViewUnmap, 0, PAGE_EXECUTE_READWRITE);
+    if (status < 0 || view == nullptr || mapped < size) {
+        if (status >= 0 && view != nullptr) {
+            const auto unmap = reinterpret_cast<NtUnmapViewOfSectionFn>(
+                GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtUnmapViewOfSection"));
+            if (unmap != nullptr) static_cast<void>(unmap(GetCurrentProcess(), view));
+        }
+        CloseHandle(created);
+        failure = "plugin image view could not be mapped (ntstatus=" +
+            std::to_string(static_cast<long>(status)) + ")";
+        return false;
+    }
+    if (padding_size != 0) {
+        DWORD previous{};
+        if (VirtualProtect(
+                static_cast<std::byte*>(view) + aligned_image_size, padding_size,
+                PAGE_NOACCESS, &previous) == FALSE) {
+            const DWORD error = GetLastError();
+            const auto unmap = reinterpret_cast<NtUnmapViewOfSectionFn>(
+                GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtUnmapViewOfSection"));
+            if (unmap != nullptr) static_cast<void>(unmap(GetCurrentProcess(), view));
+            CloseHandle(created);
+            failure = "plugin image view padding protection failed (err=" +
+                std::to_string(error) + ")";
+            return false;
+        }
+    }
+    base = view;
+    section = created;
+    return true;
+}
+
+struct ExportEntry final {
+    std::string name;
+    DWORD rva{};
+    std::string forwarder;
+};
+
+struct ExportTable final {
+    DWORD base_ordinal{};
+    DWORD forwarder_begin{};
+    DWORD forwarder_end{};
+    std::vector<DWORD> functions;
+    std::vector<std::string> forwarders;
+    std::vector<ExportEntry> named;
+};
+
+[[nodiscard]] bool BuildExportTable(
+    const std::byte* base, std::size_t image_size,
+    std::shared_ptr<ExportTable>& table, std::string& failure) {
+    auto built = std::make_shared<ExportTable>();
+    const auto* headers = NtHeaders(base, image_size);
+    if (headers == nullptr) {
+        failure = "plugin export headers are invalid";
+        return false;
+    }
+    const auto& directory = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (directory.VirtualAddress != 0 && directory.Size != 0) {
+        if (directory.Size < sizeof(IMAGE_EXPORT_DIRECTORY) ||
+            directory.VirtualAddress > image_size ||
+            directory.Size > image_size - directory.VirtualAddress) {
+            failure = "plugin export directory is invalid";
+            return false;
+        }
+        const auto* exports = ImageRva<IMAGE_EXPORT_DIRECTORY>(
+            base, image_size, directory.VirtualAddress);
+        if (exports == nullptr || exports->NumberOfFunctions > 0x10000U ||
+            exports->NumberOfNames > 0x10000U) {
+            failure = "plugin export directory is invalid";
+            return false;
+        }
+        built->base_ordinal = exports->Base;
+        built->forwarder_begin = directory.VirtualAddress;
+        built->forwarder_end = directory.VirtualAddress + directory.Size;
+        const auto* functions = ImageRva<DWORD>(
+            base, image_size, exports->AddressOfFunctions, exports->NumberOfFunctions);
+        if (exports->NumberOfFunctions != 0 && functions == nullptr) {
+            failure = "plugin export function table is outside the image";
+            return false;
+        }
+        if (exports->NumberOfFunctions != 0) {
+            built->functions.assign(functions, functions + exports->NumberOfFunctions);
+        }
+        built->forwarders.resize(exports->NumberOfFunctions);
+        for (DWORD index = 0; index < exports->NumberOfFunctions; ++index) {
+            const DWORD rva = built->functions[index];
+            if (rva < directory.VirtualAddress || rva >= directory.VirtualAddress + directory.Size) {
+                continue;
+            }
+            const char* forwarder = ImageRva<char>(base, image_size, rva);
+            if (forwarder == nullptr ||
+                std::memchr(forwarder, '\0', image_size - rva) == nullptr) {
+                failure = "plugin forwarded export is invalid";
+                return false;
+            }
+            built->forwarders[index].assign(forwarder);
+        }
+        const auto* names = ImageRva<DWORD>(
+            base, image_size, exports->AddressOfNames, exports->NumberOfNames);
+        const auto* ordinals = ImageRva<WORD>(
+            base, image_size, exports->AddressOfNameOrdinals, exports->NumberOfNames);
+        if (exports->NumberOfNames != 0 && (names == nullptr || ordinals == nullptr)) {
+            failure = "plugin export name table is outside the image";
+            return false;
+        }
+        built->named.reserve(exports->NumberOfNames);
+        for (DWORD index = 0; index < exports->NumberOfNames; ++index) {
+            const char* name = ImageRva<char>(base, image_size, names[index]);
+            if (name == nullptr ||
+                std::memchr(name, '\0', image_size - names[index]) == nullptr) {
+                failure = "plugin export name is invalid";
+                return false;
+            }
+            const WORD ordinal = ordinals[index];
+            if (ordinal >= exports->NumberOfFunctions) {
+                failure = "plugin export ordinal is outside the function table";
+                return false;
+            }
+            ExportEntry entry;
+            entry.name.assign(name);
+            entry.rva = built->functions[ordinal];
+            entry.forwarder = built->forwarders[ordinal];
+            built->named.push_back(std::move(entry));
+        }
+    }
+    table = std::move(built);
+    return true;
+}
+
+struct MappedNode;
+
+[[nodiscard]] void* ResolveExportByName(
+    const MappedNode& node, std::string_view name, std::string* forwarded_out);
+
+[[nodiscard]] void* ResolveExportByOrdinal(
+    const MappedNode& node, WORD ordinal, std::string* forwarded_out);
+
 [[nodiscard]] bool ReadFileBytes(
     const std::filesystem::path& path,
     std::vector<std::byte>& output,
@@ -331,6 +578,9 @@ template <typename T>
 struct MappedNode final {
     std::byte* base{};
     std::size_t image_size{};
+    HANDLE section{};
+    bool virtual_alloc_backed{};
+    std::shared_ptr<ExportTable> exports;
     PRUNTIME_FUNCTION exception_table{};
     DWORD exception_count{};
     bool unwind_registered{};
@@ -383,15 +633,66 @@ struct MappedNode final {
         }
         system_dependencies.clear();
         if (base != nullptr) {
-            static_cast<void>(VirtualFree(base, 0, MEM_RELEASE));
+            if (virtual_alloc_backed) {
+                static_cast<void>(VirtualFree(base, 0, MEM_RELEASE));
+                virtual_alloc_backed = false;
+            } else {
+                const auto unmap = reinterpret_cast<NtUnmapViewOfSectionFn>(
+                    GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtUnmapViewOfSection"));
+                if (unmap != nullptr) {
+                    static_cast<void>(unmap(GetCurrentProcess(), base));
+                } else {
+                    static_cast<void>(UnmapViewOfFile(base));
+                }
+            }
             base = nullptr;
             image_size = 0;
+        }
+        if (section != nullptr) {
+            CloseHandle(section);
+            section = nullptr;
         }
     }
 };
 
+[[nodiscard]] void* ResolveExportRva(const MappedNode& node, DWORD rva) noexcept {
+    if (rva == 0 || rva >= node.image_size) return nullptr;
+    if (node.exports != nullptr && rva >= node.exports->forwarder_begin &&
+        rva < node.exports->forwarder_end) {
+        return nullptr;
+    }
+    return const_cast<std::byte*>(node.base + rva);
+}
+
+[[nodiscard]] void* ResolveExportByName(
+    const MappedNode& node, std::string_view name, std::string* forwarded_out) {
+    if (node.exports == nullptr) return nullptr;
+    for (const ExportEntry& entry : node.exports->named) {
+        if (entry.name != name) continue;
+        if (!entry.forwarder.empty()) {
+            if (forwarded_out != nullptr) *forwarded_out = entry.forwarder;
+            return nullptr;
+        }
+        return ResolveExportRva(node, entry.rva);
+    }
+    return nullptr;
+}
+
+[[nodiscard]] void* ResolveExportByOrdinal(
+    const MappedNode& node, WORD ordinal, std::string* forwarded_out) {
+    if (node.exports == nullptr || ordinal < node.exports->base_ordinal) return nullptr;
+    const auto index = static_cast<std::size_t>(ordinal) - node.exports->base_ordinal;
+    if (index >= node.exports->functions.size()) return nullptr;
+    void* resolved = ResolveExportRva(node, node.exports->functions[index]);
+    if (resolved == nullptr && forwarded_out != nullptr) {
+        *forwarded_out = node.exports->forwarders[index];
+    }
+    return resolved;
+}
+
 struct LoadGraph final {
     std::filesystem::path system_directory;
+    bool compatibility_mode{false};
     std::unordered_map<std::wstring, std::shared_ptr<MappedNode>> mapped_by_path;
     std::unordered_set<std::wstring> in_progress_paths;
     // Initialization order: dependencies precede dependents, so reverse teardown
@@ -503,82 +804,82 @@ struct LoadGraph final {
     return true;
 }
 
-[[nodiscard]] void* FindDirectExportByName(
-    const std::byte* base, std::size_t image_size, std::string_view requested,
-    std::string* forwarded_out = nullptr) noexcept {
-    const auto* headers = NtHeaders(base, image_size);
-    if (headers == nullptr) return nullptr;
-    const auto& data = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    if (data.VirtualAddress == 0 || data.Size < sizeof(IMAGE_EXPORT_DIRECTORY)) {
-        return nullptr;
-    }
-    const auto* exports = ImageRva<IMAGE_EXPORT_DIRECTORY>(
-        base, image_size, data.VirtualAddress);
-    if (exports == nullptr) return nullptr;
-    const auto* names = ImageRva<DWORD>(
-        base, image_size, exports->AddressOfNames, exports->NumberOfNames);
-    const auto* ordinals = ImageRva<WORD>(
-        base, image_size, exports->AddressOfNameOrdinals, exports->NumberOfNames);
-    const auto* functions = ImageRva<DWORD>(
-        base, image_size, exports->AddressOfFunctions, exports->NumberOfFunctions);
-    if (names == nullptr || ordinals == nullptr || functions == nullptr) return nullptr;
-
-    for (DWORD index = 0; index < exports->NumberOfNames; ++index) {
-        const char* name = ImageRva<char>(base, image_size, names[index]);
-        if (name == nullptr ||
-            std::memchr(name, '\0', image_size - names[index]) == nullptr) {
-            return nullptr;
+[[nodiscard]] bool ClearMemorySpan(
+    std::byte* begin, std::size_t size, std::string& failure) {
+    std::size_t offset = 0;
+    while (offset < size) {
+        std::byte* const current = begin + offset;
+        MEMORY_BASIC_INFORMATION info{};
+        if (VirtualQuery(current, &info, sizeof(info)) == 0) {
+            failure = "plugin region query failed (err=" +
+                std::to_string(GetLastError()) + ")";
+            return false;
         }
-        if (requested != name) continue;
-        const WORD ordinal = ordinals[index];
-        if (ordinal >= exports->NumberOfFunctions) return nullptr;
-        const DWORD rva = functions[ordinal];
-        if (rva == 0 || rva >= image_size) return nullptr;
-        if (rva >= data.VirtualAddress && rva < data.VirtualAddress + data.Size) {
-            if (forwarded_out != nullptr) {
-                const char* forwarder = ImageRva<char>(base, image_size, rva);
-                if (forwarder != nullptr &&
-                    std::memchr(forwarder, '\0', image_size - rva) != nullptr) {
-                    forwarded_out->assign(forwarder);
-                }
-            }
-            return nullptr;
+        const auto current_addr = reinterpret_cast<std::uintptr_t>(current);
+        const auto region_end =
+            reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
+        if (region_end <= current_addr) {
+            failure = "plugin region bounds are invalid";
+            return false;
         }
-        return const_cast<std::byte*>(base + rva);
+        const std::size_t chunk = (std::min)(
+            size - offset, static_cast<std::size_t>(region_end - current_addr));
+        const DWORD base_protect = info.Protect & 0xFFU;
+        const bool executable =
+            base_protect == PAGE_EXECUTE || base_protect == PAGE_EXECUTE_READ ||
+            base_protect == PAGE_EXECUTE_READWRITE || base_protect == PAGE_EXECUTE_WRITECOPY;
+        const DWORD writable = executable ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
+        DWORD previous{};
+        if (VirtualProtect(current, chunk, writable, &previous) == FALSE) {
+            failure = "plugin span protection update failed (err=" +
+                std::to_string(GetLastError()) + ")";
+            return false;
+        }
+        std::memset(current, 0, chunk);
+        DWORD ignored{};
+        if (VirtualProtect(current, chunk, previous, &ignored) == FALSE) {
+            failure = "plugin span protection restore failed (err=" +
+                std::to_string(GetLastError()) + ")";
+            return false;
+        }
+        if (executable) {
+            static_cast<void>(FlushInstructionCache(GetCurrentProcess(), current, chunk));
+        }
+        offset += chunk;
     }
-    return nullptr;
+    return true;
 }
 
-[[nodiscard]] void* FindDirectExportByOrdinal(
-    const std::byte* base, std::size_t image_size, WORD ordinal,
-    std::string* forwarded_out = nullptr) noexcept {
-    const auto* headers = NtHeaders(base, image_size);
-    if (headers == nullptr) return nullptr;
-    const auto& data = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    if (data.VirtualAddress == 0 || data.Size < sizeof(IMAGE_EXPORT_DIRECTORY)) {
-        return nullptr;
+[[nodiscard]] bool ScrubNodeHeaders(MappedNode& node, std::string& failure) {
+    const auto* headers = NtHeaders(node.base, node.image_size);
+    if (headers == nullptr) {
+        failure = "mapped plugin headers are invalid";
+        return false;
     }
-    const auto* exports = ImageRva<IMAGE_EXPORT_DIRECTORY>(
-        base, image_size, data.VirtualAddress);
-    if (exports == nullptr || ordinal < exports->Base) return nullptr;
-    const DWORD index = static_cast<DWORD>(ordinal) - exports->Base;
-    if (index >= exports->NumberOfFunctions) return nullptr;
-    const auto* functions = ImageRva<DWORD>(
-        base, image_size, exports->AddressOfFunctions, exports->NumberOfFunctions);
-    if (functions == nullptr) return nullptr;
-    const DWORD rva = functions[index];
-    if (rva == 0 || rva >= image_size) return nullptr;
-    if (rva >= data.VirtualAddress && rva < data.VirtualAddress + data.Size) {
-        if (forwarded_out != nullptr) {
-            const char* forwarder = ImageRva<char>(base, image_size, rva);
-            if (forwarder != nullptr &&
-                std::memchr(forwarder, '\0', image_size - rva) != nullptr) {
-                forwarded_out->assign(forwarder);
-            }
+    const auto& directory = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    const auto* first_section = IMAGE_FIRST_SECTION(headers);
+    std::size_t header_span = headers->OptionalHeader.SizeOfHeaders;
+    for (WORD index = 0; index < headers->FileHeader.NumberOfSections; ++index) {
+        if (header_span > first_section[index].VirtualAddress) {
+            header_span = first_section[index].VirtualAddress;
         }
-        return nullptr;
     }
-    return const_cast<std::byte*>(base + rva);
+    if (header_span > node.image_size) header_span = node.image_size;
+    const std::size_t export_rva = directory.VirtualAddress;
+    const std::size_t export_size =
+        directory.VirtualAddress != 0 && directory.Size != 0 &&
+            directory.VirtualAddress < node.image_size
+        ? (std::min)(static_cast<std::size_t>(directory.Size),
+                     node.image_size - directory.VirtualAddress)
+        : 0;
+
+    if (header_span != 0 && !ClearMemorySpan(node.base, header_span, failure)) {
+        return false;
+    }
+    if (export_size != 0 && !ClearMemorySpan(node.base + export_rva, export_size, failure)) {
+        return false;
+    }
+    return true;
 }
 
 [[nodiscard]] std::shared_ptr<MappedNode> LoadNode(
@@ -676,8 +977,8 @@ struct LoadGraph final {
         if (!dep) return nullptr;
         std::string nested;
         void* resolved = by_ordinal
-            ? FindDirectExportByOrdinal(dep->base, dep->image_size, ordinal, &nested)
-            : FindDirectExportByName(dep->base, dep->image_size, symbol, &nested);
+            ? ResolveExportByOrdinal(*dep, ordinal, &nested)
+            : ResolveExportByName(*dep, symbol, &nested);
         if (resolved != nullptr) return resolved;
         if (!nested.empty()) {
             return ResolveForwardedSymbol(
@@ -781,8 +1082,8 @@ struct LoadGraph final {
         void* resolved{};
         std::string forwarded;
         if (IMAGE_SNAP_BY_ORDINAL64(source->u1.Ordinal)) {
-            resolved = FindDirectExportByOrdinal(
-                dependency.base, dependency.image_size,
+            resolved = ResolveExportByOrdinal(
+                dependency,
                 static_cast<WORD>(IMAGE_ORDINAL64(source->u1.Ordinal)), &forwarded);
         } else {
             const auto* import = ImageRva<IMAGE_IMPORT_BY_NAME>(
@@ -799,8 +1100,7 @@ struct LoadGraph final {
                 failure = "plugin private import name is not terminated";
                 return false;
             }
-            resolved = FindDirectExportByName(
-                dependency.base, dependency.image_size, import->Name, &forwarded);
+            resolved = ResolveExportByName(dependency, import->Name, &forwarded);
         }
         if (resolved == nullptr && !forwarded.empty()) {
             resolved = ResolveForwardedSymbol(
@@ -1079,20 +1379,32 @@ struct LoadGraph final {
     auto node = std::make_shared<MappedNode>();
     node->source_path = std::filesystem::absolute(path);
 
-    void* allocated = VirtualAlloc(
-        reinterpret_cast<void*>(source_headers->OptionalHeader.ImageBase),
-        image_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (allocated == nullptr) {
-        allocated = VirtualAlloc(
+    if (graph.compatibility_mode) {
+        void* allocated = VirtualAlloc(
             nullptr, image_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (allocated == nullptr) {
+            failure = "plugin image allocation failed (err=" +
+                std::to_string(GetLastError()) + ")";
+            return nullptr;
+        }
+        node->base = static_cast<std::byte*>(allocated);
+        node->image_size = image_size;
+        node->virtual_alloc_backed = true;
+    } else {
+        PlaceholderGuard placeholders;
+        placeholders.Reserve();
+        placeholders.Reserve();
+        const std::size_t mapping_padding = RandomPages(3) * PageBytes();
+        void* allocated{};
+        HANDLE section{};
+        if (!MapImageSection(image_size, mapping_padding, allocated, section, failure)) {
+            return nullptr;
+        }
+        placeholders.Release();
+        node->base = static_cast<std::byte*>(allocated);
+        node->image_size = image_size;
+        node->section = section;
     }
-    if (allocated == nullptr) {
-        failure = "plugin virtual image allocation failed (err=" +
-            std::to_string(GetLastError()) + ")";
-        return nullptr;
-    }
-    node->base = static_cast<std::byte*>(allocated);
-    node->image_size = image_size;
 
     std::memcpy(node->base, file.data(), source_headers->OptionalHeader.SizeOfHeaders);
     for (WORD index = 0; index < source_headers->FileHeader.NumberOfSections; ++index) {
@@ -1153,6 +1465,7 @@ struct LoadGraph final {
     if (!RelocateNode(*node, failure)) return nullptr;
     if (!ResolveNodeImports(graph, *node, failure)) return nullptr;
     if (!CollectTlsCallbacks(*node, failure)) return nullptr;
+    if (!BuildExportTable(node->base, node->image_size, node->exports, failure)) return nullptr;
     if (!ProtectNode(*node, failure)) return nullptr;
 
     const auto base_addr = reinterpret_cast<std::uintptr_t>(node->base);
@@ -1202,6 +1515,8 @@ struct LoadGraph final {
         node->attached_entry = true;
     }
 
+    if (!graph.compatibility_mode && !ScrubNodeHeaders(*node, failure)) return nullptr;
+
     graph.mapped_by_path.emplace(key, node);
     graph.initialized_nodes.push_back(node);
     return node;
@@ -1230,7 +1545,7 @@ MappedPluginImage::MappedPluginImage(std::unique_ptr<Impl> impl) noexcept
 MappedPluginImage::~MappedPluginImage() { Unload(); }
 
 MappedPluginImage::LoadResult MappedPluginImage::Load(
-    const std::filesystem::path& entry_path) noexcept {
+    const std::filesystem::path& entry_path, const bool compatibility_mode) noexcept {
     LoadResult result;
     try {
         if (entry_path.empty()) {
@@ -1239,6 +1554,7 @@ MappedPluginImage::LoadResult MappedPluginImage::Load(
         }
         LoadGraph graph;
         graph.system_directory = SystemDirectory();
+        graph.compatibility_mode = compatibility_mode;
         if (graph.system_directory.empty()) {
             result.error = "Windows system directory is unavailable";
             return result;
@@ -1269,7 +1585,7 @@ void* MappedPluginImage::ExportAddress(std::string_view name) const noexcept {
     if (!impl_ || !impl_->root || impl_->root->base == nullptr || name.empty()) {
         return nullptr;
     }
-    return FindDirectExportByName(impl_->root->base, impl_->root->image_size, name);
+    return ResolveExportByName(*impl_->root, name, nullptr);
 }
 
 std::uintptr_t MappedPluginImage::BaseAddress() const noexcept {

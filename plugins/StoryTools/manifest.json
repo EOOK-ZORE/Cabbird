@@ -5,7 +5,7 @@
   "author": "Cabbird",
   "license": "AGPL-3.0-only",
   "version": "1.0.0",
-  "description": "Native skip unlocking, automatic story skipping, dialogue auto playback and 1-9x story playback speed with verified game bindings and Game-domain restoration on stop.",
+  "description": "Story skipping and playback controls, dialogue options, tutorial and guide handling, story recovery, task tools, and eligible reward claims",
   "entry": "plugin.dll",
   "api": {
     "major": 1,
@@ -63,6 +63,22 @@
     {
       "id": "cabbird.scheduler",
       "minVersion": 1
+    },
+    {
+      "id": "cabbird.unity.il2cpp",
+      "minVersion": 2
+    },
+    {
+      "id": "cabbird.unity.player-teleport",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.unity.player",
+      "minVersion": 1
     }
   ],
   "capabilities": [
@@ -74,6 +90,10 @@
     "memory-read",
     "json",
     "configuration",
-    "scheduler"
+    "scheduler",
+    "memory-write",
+    "unity-player-teleport",
+    "input",
+    "unity-player-snapshot"
   ]
 }

@@ -1,5 +1,5 @@
 #pragma once
-#include "catalog_lua.hpp"
+#include "cabbird/plugin_support/native_runtime.hpp"
 #include "cabbird/sdk/il2cpp.hpp"
 #include "cabbird/sdk/localization.hpp"
 #include "cabbird/sdk/services/game_lifecycle.h"
@@ -17,14 +17,18 @@ namespace unity_dump {
 using namespace cabbird::sdk;
 class Catalog {
     enum class Phase { Idle, Requested, Capture, Write, Complete, Failed };
-    const CabbirdIl2CppServiceV1* runtime_{};
-    const CabbirdUnityMetadataServiceV1* metadata_{};
+    const CabbirdIl2CppServiceV2* runtime_{};
     const CabbirdSchedulerServiceV1* scheduler_{};
     const CabbirdCoreServiceV1* core_{};
     const Localizer* text_{};
     std::atomic<Phase> phase_{Phase::Idle};
-    std::vector<std::string> chunks_; // Game owns until the Worker task is submitted
-    bool lua_state_{}; // Game only, including stop cleanup
+    std::vector<nlohmann::json> chunks_; // Game owns until the Worker task is submitted
+    struct Manifest { std::string name, version; CabbirdIl2CppGCHandleV1 assets{}; };
+    std::vector<Manifest> manifests_; // Only GC handles survive a Game callback
+    cabbird::plugins::native::Cache metadata_cache_;
+    std::size_t package_index_{};
+    std::uint32_t asset_index_{};
+    bool captured_{};
     std::string directory_; // Request publishes the immutable path to Game/Worker
     mutable std::mutex result_mutex_;
     std::string result_; // Render reads a snapshot of the Worker result
@@ -39,63 +43,77 @@ class Catalog {
         { std::lock_guard lock(result_mutex_); result_ = line; }
         phase_.store(Phase::Failed);
     }
-    const CabbirdMethodInfoV1* Resolve(il2cpp::Context& rt, const char* type, const char* name,
-        const char* result, std::initializer_list<const char*> parameters = {}) {
-        std::vector<CabbirdStringViewV1> args;
-        for (const auto* arg : parameters) args.push_back(StringView(arg));
-        CabbirdUnityMethodRequestV1 request{sizeof(request)};
-        request.module_name = StringView("GameAssembly.dll"); request.type_name = StringView(type);
-        request.method_name = StringView(name); request.return_type = StringView(result);
-        request.parameter_types = args.data(); request.parameter_count = args.size(); request.method_kind = CABBIRD_UNITY_METHOD_V1_STATIC;
-        CabbirdUnityMethodResultV1 resolved{sizeof(resolved)};
-        const auto status = metadata_->resolve_method(metadata_->user, &request, &resolved);
-        if (!Succeeded(status)) throw std::runtime_error(std::string(type) + "." + name + " metadata is unavailable");
-        const std::string full(type); const auto dot = full.rfind('.');
-        const auto* method = rt.FindMethodBySignature(rt.FindClassAnyImage(full.substr(0, dot).c_str(), full.substr(dot + 1).c_str()), name, parameters);
-        if (!method || rt.TypeName(rt.Functions().il2cpp_method_get_return_type(method)) != result ||
-            !(rt.Functions().il2cpp_method_get_flags(method, nullptr) & 0x10)) throw std::runtime_error("Catalog method shape mismatch");
-        return method;
+    void ReleaseSnapshots(const CabbirdIl2CppApiV1& api) noexcept {
+        for (auto& manifest : manifests_) if (manifest.assets) {
+            api.il2cpp_gchandle_free(manifest.assets);
+            manifest.assets = nullptr;
+        }
+        manifests_.clear(); package_index_ = 0; asset_index_ = 0; captured_ = false;
     }
-    CabbirdIl2CppObjectV1* Eval(il2cpp::Context& rt, const char* source, bool capture = false) {
-        CabbirdIl2CppObjectV1* result{};
-        if (!rt.Invoke(Resolve(rt, "Lens.Framework.Managers.LuaManager", "IsLuaStarted", "System.Boolean"), nullptr, nullptr, &result) || !result)
-            throw std::runtime_error("Lua startup state is unavailable");
-        const auto* started = rt.Functions().il2cpp_object_unbox(result);
-        if (!started || !*static_cast<const bool*>(started)) throw std::runtime_error("Game Lua environment is not started");
-        auto* script = rt.Functions().il2cpp_string_new(source); void* args[]{script};
-        const auto* method = Resolve(rt, "Lens.Framework.Managers.LuaManager", "DoString", "System.Object[]", {"System.String"});
-        // No retained Lua state exists until the capture chunk can actually run.
-        // In particular, a request before Lua startup must not require Lua cleanup.
-        if (capture) lua_state_ = true;
-        if (!rt.Invoke(method, nullptr, args, &result))
-            throw std::runtime_error("Catalog Lua invocation failed; see the game log");
-        return result;
-    }
-    static CabbirdStatusV1 CABBIRD_CALL Capture(void* user, const CabbirdIl2CppApiV1* api) noexcept {
+    static CabbirdStatusV1 CABBIRD_CALL Capture(void* user, const CabbirdIl2CppApiV2* api) noexcept {
         auto& c = *static_cast<Catalog*>(user);
         try {
-            il2cpp::Context rt(*api);
-            if (!c.lua_state_) {
-                c.chunks_.clear();
-                c.Resolve(rt, "YooAsset.YooAssets", "GetAllPackages", "System.Collections.Generic.List<YooAsset.ResourcePackage>");
+            namespace n = cabbird::plugins::native;
+            if (!api || api->struct_size < sizeof(*api) || api->api_version != 2)
+                throw std::runtime_error("Catalog IL2CPP v2 API unavailable");
+            n::Runtime rt(*api, &c.metadata_cache_);
+            il2cpp::Context strings(api->v1);
+            const auto text = [&](n::Object* value) {
+                const auto result = strings.ReadString(value, 4 * 1024 * 1024);
+                if (!result) throw std::runtime_error("Unreadable catalog string");
+                return *result;
+            };
+            if (!c.captured_) {
+                auto* packages = rt.Invoke(rt.Method("YooAsset.YooAssets", "GetAllPackages",
+                    "System.Collections.Generic.List<YooAsset.ResourcePackage>", {}, true));
+                for (auto* package : rt.Items(packages)) {
+                    auto* impl = rt.Ref(package, "_playModeImpl", "YooAsset.IPlayMode");
+                    if (!impl) continue;
+                    auto* manifest = rt.Ref(impl, "_activeManifest", "YooAsset.PackageManifest");
+                    if (!manifest) continue;
+                    auto* assets = rt.Ref(manifest, "AssetCompactArray", "YooAsset.PackageAssetCompact[]");
+                    if (!assets) throw std::runtime_error("Active resource catalog has no asset array");
+                    const auto name = text(rt.Ref(manifest, "PackageName", "System.String"));
+                    const auto version = text(rt.Ref(manifest, "PackageVersion", "System.String"));
+                    c.manifests_.push_back({name, version, nullptr});
+                    c.manifests_.back().assets = api->v1.il2cpp_gchandle_new(assets, false);
+                    if (!c.manifests_.back().assets) throw std::runtime_error("Cannot retain active catalog assets");
+                }
+                if (c.manifests_.empty()) throw std::runtime_error("No initialized resource package catalog");
+                c.captured_ = true;
             }
-            auto* result = c.Eval(rt, kCatalogChunk, true);
-            CabbirdIl2CppObjectV1 *chunk{}, *done{};
-            if (!result || api->il2cpp_array_length(result) != 2 || !rt.ArrayReferenceAt(result, 0, &chunk) || !rt.ArrayReferenceAt(result, 1, &done) || !done)
-                throw std::runtime_error("Unexpected resource catalog response");
-            const auto text = rt.ReadString(chunk, 4 * 1024 * 1024);
-            const auto* complete = static_cast<const bool*>(api->il2cpp_object_unbox(done));
-            if (!text || !complete) throw std::runtime_error("Unreadable resource catalog response");
-            c.chunks_.push_back(*text);
-            if (*complete) {
-                c.lua_state_ = false;
+            auto rows = nlohmann::json::array();
+            while (c.package_index_ < c.manifests_.size() && rows.size() < 512) {
+                const auto& manifest = c.manifests_[c.package_index_];
+                auto* assets = api->v1.il2cpp_gchandle_get_target(manifest.assets);
+                if (!assets) throw std::runtime_error("Resource catalog asset array was revoked");
+                const auto count = api->v1.il2cpp_array_length(assets);
+                if (c.asset_index_ >= count) { ++c.package_index_; c.asset_index_ = 0; continue; }
+                auto* asset = rt.ArrayGet(assets, c.asset_index_);
+                auto* pathValue = rt.FieldBox(asset, rt.Field("YooAsset.PackageAssetCompact",
+                    "AssetPath", "Azur.Core.MMap.VString"));
+                auto* pathString = rt.Invoke(rt.Method("Azur.Core.MMap.VString", "get_value", "System.String"), pathValue);
+                auto path = text(pathString);
+                if (path.empty()) throw std::runtime_error("Resource catalog has an empty asset path");
+                rows.push_back({{"package", manifest.name}, {"version", manifest.version}, {"path", std::move(path)}});
+                ++c.asset_index_;
+            }
+            c.chunks_.push_back(std::move(rows));
+            if (c.package_index_ == c.manifests_.size()) {
+                c.ReleaseSnapshots(api->v1);
                 c.phase_.store(Phase::Write);
                 CabbirdGenerationHandleV1 task{};
-                if (!Succeeded(c.scheduler_->schedule(c.scheduler_->user, 0, Write, &c, &task))) throw std::runtime_error("Cannot schedule catalog file output");
+                if (!Succeeded(c.scheduler_->schedule(c.scheduler_->user, 0, Write, &c, &task)))
+                    throw std::runtime_error("Cannot schedule catalog file output");
             }
             return Ok();
-        } catch (const std::exception& e) { try { c.Failure(e.what()); } catch (...) {} }
-        catch (...) { try { c.Failure("Unexpected native exception"); } catch (...) {} }
+        } catch (const std::exception& e) {
+            if (api && api->struct_size >= sizeof(*api)) c.ReleaseSnapshots(api->v1);
+            try { c.Failure(e.what()); } catch (...) {}
+        } catch (...) {
+            if (api && api->struct_size >= sizeof(*api)) c.ReleaseSnapshots(api->v1);
+            try { c.Failure("Unexpected native catalog exception"); } catch (...) {}
+        }
         return {CABBIRD_STATUS_V1_UNAVAILABLE, 0, {}};
     }
     static void CABBIRD_CALL Write(void* user, CabbirdGenerationHandleV1) noexcept {
@@ -121,7 +139,8 @@ class Catalog {
                 } catch (...) { std::error_code ignored; std::filesystem::remove(temporary, ignored); throw; }
             };
             for (const auto& chunk : c.chunks_) {
-                auto resources = nlohmann::json::parse(chunk), modules = nlohmann::json::array();
+                const auto& resources = chunk;
+                auto modules = nlohmann::json::array();
                 for (const auto& row : resources) {
                     const auto path = row.at("path").get<std::string>();
                     const auto lua = path.find("/Lua/");
@@ -158,26 +177,29 @@ class Catalog {
         } catch (const std::exception& e) { try { c.Failure(e.what()); } catch (...) {} }
         catch (...) { try { c.Failure("Unexpected catalog writer exception"); } catch (...) {} }
     }
-    static CabbirdStatusV1 CABBIRD_CALL ClearRuntime(void* user, const CabbirdIl2CppApiV1* api) noexcept {
+    static CabbirdStatusV1 CABBIRD_CALL ClearRuntime(void* user, const CabbirdIl2CppApiV2* api) noexcept {
         auto& c = *static_cast<Catalog*>(user);
-        try { il2cpp::Context rt(*api); c.Eval(rt, "rawset(_G, '__cabbird_unity_dump_catalog', nil)"); c.lua_state_ = false; return Ok(); }
-        catch (...) { return {CABBIRD_STATUS_V1_UNAVAILABLE, 0, {}}; }
+        if (!api || api->struct_size < sizeof(*api) || api->api_version != 2)
+            return {CABBIRD_STATUS_V1_UNAVAILABLE, 0, {}};
+        c.ReleaseSnapshots(api->v1);
+        return Ok();
     }
     static CabbirdStatusV1 CABBIRD_CALL Cleanup(void* user) noexcept {
         auto& c = *static_cast<Catalog*>(user);
-        try { return c.lua_state_ ? c.runtime_->with_runtime(c.runtime_->user, ClearRuntime, &c) : Ok(); }
-        catch (...) { return {CABBIRD_STATUS_V1_FAILED, 0, {}}; }
+        try {
+            return c.manifests_.empty() ? Ok() : c.runtime_->with_runtime_v2(c.runtime_->user, ClearRuntime, &c);
+        } catch (...) { return {CABBIRD_STATUS_V1_FAILED, 0, {}}; }
     }
 public:
     bool Bind(const CabbirdHostApiV1* api, const Localizer* text) {
         const Host host(api); text_ = text;
-        runtime_ = Query<CabbirdIl2CppServiceV1>(host, CABBIRD_IL2CPP_SERVICE_V1_ID);
-        metadata_ = Query<CabbirdUnityMetadataServiceV1>(host, CABBIRD_UNITY_METADATA_SERVICE_V1_ID);
+        const auto runtime = host.Query<CabbirdIl2CppServiceV2>(CABBIRD_IL2CPP_SERVICE_V2_ID, 2);
+        runtime_ = runtime && runtime->struct_size >= sizeof(CabbirdIl2CppServiceV2) ? runtime.get() : nullptr;
         scheduler_ = Query<CabbirdSchedulerServiceV1>(host, CABBIRD_SCHEDULER_SERVICE_V1_ID);
         core_ = Query<CabbirdCoreServiceV1>(host, CABBIRD_CORE_SERVICE_V1_ID);
         const auto* lifecycle = Query<CabbirdGameLifecycleServiceV1>(host, CABBIRD_GAME_LIFECYCLE_SERVICE_V1_ID);
         CabbirdGenerationHandleV1 cleanup{};
-        return runtime_ && metadata_ && scheduler_ && core_ && lifecycle &&
+        return runtime_ && runtime_->with_runtime_v2 && scheduler_ && core_ && lifecycle &&
             Succeeded(lifecycle->register_stop_cleanup(lifecycle->user, Cleanup, this, &cleanup));
     }
     void Request(std::string directory) {
@@ -194,12 +216,12 @@ public:
         if (phase != Phase::Requested && phase != Phase::Capture) return;
         try {
             if (phase == Phase::Requested) {
-                if (lua_state_ && !Succeeded(runtime_->with_runtime(runtime_->user, ClearRuntime, this))) {
+                if (!manifests_.empty() && !Succeeded(runtime_->with_runtime_v2(runtime_->user, ClearRuntime, this))) {
                     Failure("Cannot clear the previous catalog capture"); return;
                 }
                 chunks_.clear(); phase_.store(Phase::Capture);
             }
-            const auto status = runtime_->with_runtime(runtime_->user, Capture, this);
+            const auto status = runtime_->with_runtime_v2(runtime_->user, Capture, this);
             if (!Succeeded(status) && phase_.load() != Phase::Failed) Failure("Game runtime is unavailable");
         } catch (...) { try { Failure("Unexpected Game callback exception"); } catch (...) {} }
     }

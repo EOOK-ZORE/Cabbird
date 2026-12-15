@@ -18,10 +18,11 @@ inline constexpr std::string_view kReleasePageUrl{
     "https://github.com/CabbirdAP/Cabbird/releases/latest"};
 inline constexpr std::string_view kReleaseRuntimeAssetSuffix{"-runtime.zip"};
 inline constexpr std::wstring_view kLauncherExecutableName{L"CabbirdLauncher.exe"};
-inline constexpr std::wstring_view kReleaseQuarkUrl{
-    L"https://pan.quark.cn/s/3316cb4a25e0?pwd=G4SC"};
-inline constexpr std::wstring_view kReleaseBaiduUrl{
-    L"https://pan.baidu.com/s/1TsfvjgpcgGa0neNu1DlwUQ?pwd=24kt"};
+// Used only when the release notes do not publish a share link for that provider.
+inline constexpr std::string_view kReleaseQuarkUrl{
+    "https://pan.quark.cn/s/2f550768bf62?pwd=Yegd"};
+inline constexpr std::string_view kReleaseBaiduUrl{
+    "https://pan.baidu.com/s/1TsfvjgpcgGa0neNu1DlwUQ?pwd=24kt"};
 // The release lookup and the package download both address github.com, which a restricted network
 // may not reach at all. These mirrors take an absolute github.com URL behind their own host and
 // forward it, so the same request can be asked through them. They carry the lookup only: the package
@@ -51,6 +52,9 @@ struct ReleaseInfo final {
     // The release notes, as the release publishes them. They are markdown, and the launcher shows
     // them as text: the point is to let the user read what changes before installing.
     std::string notes;
+    // Share links from the notes, with the defaults above for providers the notes omit.
+    std::string quark_url;
+    std::string baidu_url;
     std::vector<ReleaseAsset> assets;
 };
 

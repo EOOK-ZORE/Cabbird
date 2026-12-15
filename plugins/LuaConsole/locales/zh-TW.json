@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "window.title": "Lua 指令碼",
+    "plugin.description": "在遊戲 Lua VM 中執行插件儲存目錄裡的本機指令碼",
+    "script.file": "指令碼檔案",
+    "action.run": "執行",
+    "action.stop": "取消待執行指令碼",
+    "error.read": "無法讀取插件儲存目錄裡的指令碼",
+    "error.large": "指令碼超過 1 MiB",
+    "error.encoding": "請將指令碼儲存為 UTF-8",
+    "error.schedule": "無法提交指令碼讀取工作",
+    "error.runtime": "無法在遊戲 Lua VM 中執行指令碼"
+  }
+}

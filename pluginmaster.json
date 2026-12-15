@@ -1,0 +1,23 @@
+[
+  {
+    "Name": "My Plugin",
+    "InternalName": "com.example.my-plugin",
+    "Version": "1.0.0",
+    "Author": "CabbirdAP",
+    "Punchline": "Game update counter example",
+    "Description": "Displays the number of game updates since this plugin started",
+    "Games": [
+      "ap"
+    ],
+    "ApiMajor": 1,
+    "Tags": [
+      "template",
+      "ui"
+    ],
+    "RepoUrl": "https://github.com/CabbirdAP/CabbirdPluginTemplate",
+    "IconUrl": "",
+    "DownloadLinkInstall": "https://github.com/CabbirdAP/CabbirdPluginTemplate/releases/download/v1.0.0/com.example.my-plugin-1.0.0.zip",
+    "DownloadLinkUpdate": "https://github.com/CabbirdAP/CabbirdPluginTemplate/releases/download/v1.0.0/com.example.my-plugin-1.0.0.zip",
+    "AcceptsFeedback": true
+  }
+]

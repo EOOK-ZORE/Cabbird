@@ -20,6 +20,7 @@ enum class CabbirdUiPalette : std::uint8_t {
     Paper,
     CabbirdHub,
     Custom,
+    Naiwa,
 };
 
 struct CabbirdUiColor final {

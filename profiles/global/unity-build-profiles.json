@@ -71,5 +71,99 @@
         }
       }
     }
-  ]
+  ],
+  "methodHookProfile": {
+    "schemaVersion": 1,
+    "module": "GameAssembly.dll",
+    "methodEntry": {
+      "export": "il2cpp_runtime_invoke",
+      "candidates": [
+        {
+          "id": "global-1.0",
+          "sourceFile": "GameAssembly-1.0-global.dll",
+          "sourceSha256": "30eba66df7a4771f7daf4f432bda487901c26f461ed25e516486d5416b798b30",
+          "evidence": {
+            "exportRva": "0x1499890",
+            "invokeRva": "0x1514cd0",
+            "dispatchRva": "0x1515220",
+            "nativePointerLoadRva": "0x1515260",
+            "description": "The exported runtime_invoke jumps to Runtime::Invoke. Its validated call at dispatchCallOffset invokes the dispatcher, which passes the native pointer loaded from MethodInfo to the generated invoker. Both the call chain and complete instruction blocks are validated before using this layout."
+          },
+          "exportBytes": "e9 3b b4 07 00",
+          "invokeBodyBytes": "48 89 5c 24 08 48 89 74 24 10 4c 89 4c 24 20 57 48 83 ec 30 49 8b f8 48 8b f2 48 8b d9 4d 85 c9 74 07 49 c7 01 00 00 00 00 f6 41 4c 10 74 1c 48 83 79 20 00 74 15 48 8b 41 20 83 b8 e0 00 00 00 00 75 08 48 8b c8 e8 65 dc ff ff 4c 8b c7 48 8b d6 48 8b cb e8 f7 04 00 00 eb 02 33 c0 48 8b 5c 24 40 48 8b 74 24 48 48 83 c4 30 5f c3",
+          "dispatchCallOffset": 84,
+          "dispatchBodyBytes": "40 55 41 56 41 57 48 83 ec 30 48 8d 6c 24 30 48 8b 41 28 4c 8b f2 48 89 5d 28 48 89 75 30 49 8b f0 48 89 7d 38 48 8b f9 80 78 0a 01 75 1f 4d 8b c8 48 c7 44 24 20 00 00 00 00 4c 8b c2 48 8b d1 48 8b 09 ff 57 10",
+          "methodPointerLoadOffset": 64,
+          "methodPointerOffset": 0
+        }
+      ]
+    },
+    "hotDispatch": {
+      "candidates": [
+        {
+          "id": "global-1.0",
+          "sourceFile": "GameAssembly-1.0-global.dll",
+          "sourceSha256": "30eba66df7a4771f7daf4f432bda487901c26f461ed25e516486d5416b798b30",
+          "initializer": {
+            "rva": "0x10ce28b",
+            "bytes": "80 49 53 20 e8 1c 07 49 00 48 89 43 60 48 8b d0 48 8b 43 20 8b 48 28 c1 e9 1f 84 c9 74 18 0f b6 43 4c c0 e8 04 f6 d0 a8 01 74 0b 48 8b cb e8 32 ed 48 00 48 8b d0 48 8b 4b 18 4c 8d 05 38 73 97 0e 48 89 53 68 33 d2 0f b6 04 11 48 ff c2 41 3a 44 10 ff 75 11 48 83 fa 07 75 ec 48 8b 43 60 48 89 03 48 89 43 08",
+            "virtualStoreOffset": 65,
+            "pointerCopyOffset": 91
+          },
+          "directCall": {
+            "rva": "0x13648",
+            "bytes": "f6 42 53 20 74 10 48 8b 42 60 48 8d 4b 10 48 83 c4 20 5b 48 ff e0"
+          },
+          "virtualLookup": {
+            "rva": "0x10de90e",
+            "bytes": "0f b7 4b 50 49 8b 03 48 83 c1 14 48 03 c9 48 8b 3c c8"
+          },
+          "vtableAllocation": {
+            "rva": "0x1519480",
+            "bytes": "0f b7 85 2a 01 00 00 48 03 d8 48 8b d3 48 c1 e2 04 48 81 c2 38 01 00 00"
+          }
+        }
+      ]
+    },
+    "hookBodies": {
+      "skillGet": [
+        {
+          "id": "global-1.0",
+          "bytes": "48 89 6c 24 10 48 89 74 24 18 4c 89 4c 24 20 57 48 83 ec 20 80 3d 9e 8c d0 0f 00 41 0f b6 f0 8b ea 48 8b f9 75 2b 48 8d 0d 4b 3c 63 0f",
+          "requiresMethodInfo": false,
+          "evidence": {
+            "method": "Lens.Gameplay.Modules.BigWorld.SkillProperty.GetSkill(System.Int32,System.Boolean)",
+            "rva": "0x18a5fd0",
+            "description": "Unique metadata entry, same instance(Int32,Boolean)->reference native ABI."
+          }
+        }
+      ],
+      "petSyncNormal": [
+        {
+          "id": "global-1.0",
+          "bytes": "48 89 5c 24 18 48 89 54 24 10 48 89 4c 24 08 56 57 41 54 41 56 41 57 48 81 ec 80 00 00 00 4c 8b f2 48 8b f1 80 3d d2 d0",
+          "requiresMethodInfo": false,
+          "evidence": {
+            "method": "Lens.Gameplay.UI.PetData.SyncNormalPetInfo(Protocal.Cs.PetbaseInfo)",
+            "rva": "0x3565810",
+            "metadataUsers": 1,
+            "description": "Instance void(reference, reference, MethodInfo). CN uses the same independently checked 2-GPR interpreter ABI as damage; only the exact method slots are patched. Global has a unique AOT body."
+          }
+        }
+      ],
+      "petSyncTrial": [
+        {
+          "id": "global-1.0",
+          "bytes": "4c 89 44 24 18 48 89 54 24 10 48 89 4c 24 08 53 56 57 41 54 41 55 41 56 41 57 48 81 ec 90 00 00 00 4c 8b f2 48 8b f1 80",
+          "requiresMethodInfo": false,
+          "evidence": {
+            "method": "Lens.Gameplay.UI.PetData.SyncTrialPetInfo(Protocal.Cs.PetbaseInfo)",
+            "rva": "0x3566370",
+            "metadataUsers": 1,
+            "description": "Instance void(reference, reference, MethodInfo). CN uses the same independently checked 2-GPR interpreter ABI as damage; only the exact method slots are patched. Global has a unique AOT body."
+          }
+        }
+      ]
+    }
+  }
 }

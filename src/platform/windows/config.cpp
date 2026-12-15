@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/unitymem_compat.hpp"
 #include "cabbird/config.hpp"
 
@@ -57,10 +58,14 @@ bool ReadBool(
 
 AnalyzerConfig AnalyzerConfig::Load(const std::filesystem::path& path) {
     AnalyzerConfig result;
-    result.pipe_prefix = ReadWide(path, L"Analyzer", L"PipePrefix", L"Cabbird");
+    result.pipe_prefix = ReadWide(path, L"Analyzer", L"PipePrefix", L"");
     result.max_scan_results = ReadSize(path, L"Analyzer", L"MaxScanResults", 1024);
     result.telemetry_enabled = ReadBool(path, L"Telemetry", L"Enabled", true);
     result.telemetry_endpoint = ReadWide(path, L"Telemetry", L"Endpoint", L"");
+    // Existing installations keep their INI across upgrades. Only migrate the old default.
+    if (result.telemetry_endpoint == L"https://telemetry.cabbird.com/v1/collect") {
+        result.telemetry_endpoint = L"https://cabbird.bananatelemetry.uk/v1/collect";
+    }
     result.platform_enabled = ReadBool(path, L"Platform", L"Enabled", true);
     result.platform_visible = ReadBool(path, L"Platform", L"Visible", false);
     result.platform_embedded = ReadBool(path, L"Platform", L"Embedded", true);

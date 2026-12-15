@@ -19,7 +19,7 @@ game-package\
     Cabbird.Core.dll                  被映射进游戏的宿主映像
     cabbird.ini                       宿主配置
     plugin-repositories.json          第三方插件源（默认关闭）
-    locales\host\{en-US,zh-CN}.json   宿主界面文案
+    locales\host\{en-US,zh-CN,zh-TW}.json   宿主界面文案
     assets\fonts\NotoSansCJKsc-Regular.ttf
     plugins\
       EntityOverlay\{plugin.dll,manifest.json}
@@ -42,23 +42,19 @@ game-package\
 - 随包插件共 **12 个**（`Cabbird\plugins\` 下每目录一个 manifest），全部默认不启用；
   安装集由 `CMakeLists.txt` 的 `GameRuntime` 组件决定。
 - Unity Dump 同样随包分发，仅在开发者模式下显示。
-- 每个内建插件包都带 `locales\zh-CN.json`；需要兼容资料的插件还带 `profile\`。
+- 每个内建插件包都带 `locales\zh-CN.json` 与 `locales\zh-TW.json`，跟随宿主的语言选择；需要兼容资料的插件还带 `profile\`。
 - 项目本体以 **AGPL-3.0-only** 发布（包内 `LICENSE`），各插件 manifest 也声明 `AGPL-3.0-only`；
   随包第三方组件的声明与许可文本在 `NOTICE` 与 `third_party/licenses/`。
 
 ## 2. 放到哪里
 
-启动器按下面的顺序找宿主配置根（`apps/launcher/main.cpp` 的 `RuntimeSettingsRoot()`）：
+将完整运行包解压到任意目录，保持 `CabbirdLauncher.exe` 与 `Cabbird\` 文件夹同级。
+启动器始终从旁边的 `Cabbird\` 加载 Core，并在该目录的 `cabbird.ini` 中读写宿主设置。
+切换客户端或游戏目录时，仍共用这份运行包与配置。
 
-1. `<游戏目录>\Cabbird\`，**且**该目录里存在 `Cabbird.Core.dll`；
-2. 否则用它自己所在目录。
-
-所以两种放法都成立：
-
-| 放法 | 目录形状 | 适用 |
-|---|---|---|
-| 挨着游戏放 | `<游戏目录>\Cabbird\Cabbird.Core.dll` + `CabbirdLauncher.exe` 放在游戏目录或包目录 | 想固定跟游戏绑在一起 |
-| 独立目录 | 整包放在任意目录，启动器用自己所在目录 | 想把包和游戏分开管理 |
+正常使用无需将 Cabbird 放进游戏目录，也不会自动安装到游戏目录。
+手动把完整运行包放到游戏目录仍可使用，但启动器只加载自己旁边的 `Cabbird\`；
+该目录缺少 `Cabbird.Core.dll` 时会提示不可用，需要重新完整解压运行包。
 
 `<游戏目录>` 指包含 `AzurPromilia.exe`（日服为 `AzurPromiliaJP.exe`）的那个目录，启动器对话框
 会按当前所选客户端把文件名写进提示里。
@@ -73,16 +69,16 @@ game-package\
 
 ## 4. 启动与附加
 
-启动器的 **启动** 页通过官方启动器启动游戏，并向这次新建的游戏进程加载 Core。操作步骤：
+启动器的 **启动** 页默认直接启动游戏，并向这次新建的游戏进程加载 Core。操作步骤：
 
 1. 在顶部切换 **CN / Global / Japan**，再**选择游戏目录**；每服的目录和所选客户端分别保存；
-2. 确认 **启动器目录** 指向官方启动器：国服/国际服是 `launcher.exe`，日服是
+2. **直接启动游戏** 默认开启；需要通过官方启动器更新或启动时，关闭此项，并确认 **启动器目录**：国服/国际服是 `launcher.exe`，日服是
    `AZUPRO_JP_Gamelauncher.exe`，路径不对时重新选择；
    若启动时弹出文件选择框，先选择对应的官方启动器，再点击启动按钮；
 3. 确认游戏已退出，点 **启动并附加**；
-4. 在官方启动器中启动游戏，Cabbird 等待新游戏进程并加载 Core。
+4. Cabbird 等待新游戏进程并加载 Core；若关闭了 **直接启动游戏**，需在官方启动器中启动游戏。
 
-日服由 Yostar 官方启动器（`AZUPRO_JP_Gamelauncher.exe`）安装并启动，启动器会从机器级注册表
+日服由 Yostar 官方启动器（`AZUPRO_JP_Gamelauncher.exe`）安装，Cabbird 会从机器级注册表
 识别它，并在同级 `AZUPRO_JP` 目录中查找游戏。日服尚未下载完成时按钮显示 **打开日服启动器**，
 点它先完成下载；下载完成后，在 Cabbird 的 **启动** 页点击进程状态旁的刷新按钮
 以发现并保存游戏目录，识别成功后按钮切换为 **启动并附加**。
@@ -98,9 +94,6 @@ game-package\
   记录插件启用状态，覆盖时注意保留（若你想保留原状态）。
 - **卸载**：删掉 `Cabbird\` 目录与 `CabbirdLauncher.exe`。宿主不写注册表，
   配置文件都在自己的目录里。
-- **出事后先别删**：启动器的 `恢复` 面板提供三个开关式恢复项——
-  `最小化 Core / UI`、`第三方插件已暂停`、`Profile 覆盖已暂停`，
-  点 `恢复` 逐项还原（`apps/launcher/main.cpp` 的 `DrawRecoveryState`）。
 
 ## 6. 首次运行会创建什么
 

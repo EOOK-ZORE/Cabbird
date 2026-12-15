@@ -3703,7 +3703,7 @@ EulerAngles ComputeBoneOffsetFromWorldDelta(const RenderSnapshot& snap, int bone
     return newOffsetQ.ToUnityEuler();
 }
 
-void HandleViewportInteraction(Context& c, const Settings& s, const CabbirdInputSnapshotV1& in,
+void HandleViewportInteraction(Context& c, Settings& s, const CabbirdInputSnapshotV1& in,
                                bool menuOwnsMouse, bool overUi, bool uiWantsKeyboard) {
     const bool leftDown = MouseDown(in, 0);
     const bool rightDown = MouseDown(in, 1);
@@ -3800,6 +3800,24 @@ void HandleViewportInteraction(Context& c, const Settings& s, const CabbirdInput
         const float dy = mouse.y - c.drag.startMouse.y;
         if (dx * dx + dy * dy >= thresholdPx * thresholdPx || (allowWheel && wheelNotches != 0.f)) {
             c.drag.dragMoved = true;
+            // A moving animation changes the joint under the cursor while it is being edited.
+            if (!s.pauseAnim) {
+                s.pauseAnim = 1;
+                {
+                    std::scoped_lock lock(c.settingsMutex);
+                    c.settings.pauseAnim = 1;
+                }
+                QueueSaveSettings(c);
+            }
+            {
+                std::scoped_lock lock(c.commandMutex);
+                c.pending.hasPauseToggle = true;
+                c.pending.wantPause = true;
+                if (c.renderSnap.mmd.playing) {
+                    c.pending.mmdSetPlaying = true;
+                    c.pending.mmdWantPlaying = false;
+                }
+            }
             return true;
         }
         return false;
@@ -4305,7 +4323,9 @@ void DrawSkeletonAndGizmoOverlay(Context& c, const CabbirdUiServiceV1* ui, const
         HAS_UI_FIELD(ui, overlay_rect_filled)) {
         Vec2 anchor{};
         if (cam.WorldToScreen(bones[static_cast<size_t>(tooltipBone)].worldPos, anchor)) {
-            const std::string& label = bones[static_cast<size_t>(tooltipBone)].name;
+            const std::string_view args[]{bones[static_cast<size_t>(tooltipBone)].name};
+            const std::string label = c.text.Format("pose.drag-tooltip",
+                "{0}\nLMB drag | Wheel depth | RMB twist", args);
             float tw = 0.f, th = 0.f;
             ui->overlay_measure_text(ui->user, StringView(label), 0.f, &tw, &th);
             const float padX = 7.f, padY = 4.f;
@@ -4338,7 +4358,7 @@ void DrawTargetAndSettingsTab(Context& c, const CabbirdUiServiceV1* ui, Settings
         c.pending.refreshTargets = true;
     }
     ui->same_line(u, 0.f, 6.f);
-    if (ui->button(u, StringView(c.text.Text("btn.local-player", "Local Player")), 0.f, 0.f)) {
+    if (ui->button(u, StringView(c.text.Text("btn.local-player", "Select Current Character")), 0.f, 0.f)) {
         std::scoped_lock lock(c.commandMutex);
         c.pending.selectLocalPlayer = true;
     }
@@ -4408,7 +4428,7 @@ void DrawTargetAndSettingsTab(Context& c, const CabbirdUiServiceV1* ui, Settings
 
     ui->separator(u);
 
-    if (ui->checkbox(u, StringView(c.text.Text("anim.pause", "Pause Animation")), &s.pauseAnim)) {
+    if (ui->checkbox(u, StringView(c.text.Text("anim.pause", "Freeze Pose")), &s.pauseAnim)) {
         settingsChanged = true;
         std::scoped_lock lock(c.commandMutex);
         c.pending.hasPauseToggle = true;
@@ -4515,7 +4535,7 @@ void DrawTargetAndSettingsTab(Context& c, const CabbirdUiServiceV1* ui, Settings
             c.pending.orbitResetView = true;
         }
         UiTextWrapped(ui, c.text.Text("camera.hint",
-            "Empty space: RMB orbit, MMB pan, Wheel zoom; Joints: LMB drag (+Wheel depth), RMB twist"));
+            "Empty space: RMB orbit, MMB pan, Wheel zoom"));
     }
 
     ui->separator(u);
@@ -4907,7 +4927,7 @@ void DrawJointPoseTab(Context& c, const CabbirdUiServiceV1* ui, const Settings& 
 
     if (!c.renderSnap.targetAlive) {
         UiTextWrapped(ui, c.text.Text("pose.no-target",
-            "No active skeleton loaded. Select a target in the Skeleton tab."));
+            "Choose Select Current Character in the Characters tab first."));
         return;
     }
 
@@ -5023,7 +5043,7 @@ void DrawJointPoseTab(Context& c, const CabbirdUiServiceV1* ui, const Settings& 
     filterBtn(BoneCategoryFilter::Legs, c.text.Text("filter.legs", "Legs"), true);
     filterBtn(BoneCategoryFilter::Face, c.text.Text("filter.face", "Face"), true);
 
-    if (ui->button(u, StringView(c.text.Text("btn.reload-bones", "Reload")), 0.f, 0.f)) {
+    if (ui->button(u, StringView(c.text.Text("btn.reload-bones", "Reload Bones")), 0.f, 0.f)) {
         std::scoped_lock lock(c.commandMutex);
         c.pending.reloadBones = true;
     }
@@ -5157,7 +5177,8 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1* frameUi) noexcept {
         }
 
         if (c.renderSnap.targetAlive) {
-            if (c.historyTargetId != c.renderSnap.activeTargetId ||
+            const bool targetChanged = c.historyTargetId != c.renderSnap.activeTargetId;
+            if (targetChanged ||
                 c.historyBoneCount != c.renderSnap.bones.size()) {
                 c.historyTargetId = c.renderSnap.activeTargetId;
                 c.historyBoneCount = c.renderSnap.bones.size();
@@ -5171,7 +5192,7 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1* frameUi) noexcept {
                         p = c.renderSnap.bones[static_cast<size_t>(p)].parent;
                     }
                 }
-                if (c.selectedBone >= static_cast<int>(boneCount)) {
+                if (targetChanged || c.selectedBone < 0 || c.selectedBone >= static_cast<int>(boneCount)) {
                     c.selectedBone = c.renderSnap.rootBoneIndex;
                 }
             }
@@ -5263,13 +5284,10 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1* frameUi) noexcept {
             UiTextWrapped(ui, c.text.Format("status.unavailable", "Unavailable: {0}", args));
         } else if (c.renderSnap.bound && c.renderSnap.targetAlive) {
             const std::string boneCountStr = std::to_string(c.renderSnap.bones.size());
-            const std::string modeStr = c.renderSnap.postLateHookActive
-                ? c.text.Text("status.hook-late", "Post-LateUpdate")
-                : c.text.Text("status.hook-tick", "Game Tick");
-            const std::string_view args[]{c.renderSnap.activeTargetName, boneCountStr, modeStr};
-            UiTextWrapped(ui, c.text.Format("status.active", "Target: {0} | {1} bones | {2}", args));
+            const std::string_view args[]{c.renderSnap.activeTargetName, boneCountStr};
+            UiTextWrapped(ui, c.text.Format("status.active", "Target: {0} | {1} bones", args));
         } else if (c.renderSnap.bound) {
-            UiTextWrapped(ui, c.text.Text("status.no-target", "No target skeleton active."));
+            UiTextWrapped(ui, c.text.Text("status.no-target", "Choose Select Current Character in the Characters tab first."));
         }
 
         if (ui->button_enabled(u, StringView(c.text.Text("btn.undo", "Undo")), 0.f, 0.f,
@@ -5287,6 +5305,11 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1* frameUi) noexcept {
                 ApplySnapshotToTarget(c, restored);
             }
         }
+        ui->same_line(u, 0.f, 6.f);
+        if (ui->button_enabled(u, StringView(c.text.Text("pose.move-body", "Move Body")), 0.f, 0.f,
+                               c.renderSnap.targetAlive && c.renderSnap.rootBoneIndex >= 0 ? 1 : 0)) {
+            c.selectedBone = c.renderSnap.rootBoneIndex;
+        }
         {
             std::string noticeCopy;
             {
@@ -5302,7 +5325,7 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1* frameUi) noexcept {
 
         bool settingsChanged = false;
         if (ui->begin_tab_bar && ui->begin_tab_bar(u, StringView("##bp_tabs"), CABBIRD_UI_TAB_BAR_V1_NONE)) {
-            if (ui->begin_tab_item(u, StringView(c.text.Text("tab.skeleton", "Skeleton")), nullptr,
+            if (ui->begin_tab_item(u, StringView(c.text.Text("tab.skeleton", "Characters")), nullptr,
                                    CABBIRD_UI_TAB_ITEM_V1_NONE, 1)) {
                 DrawTargetAndSettingsTab(c, ui, s, settingsChanged);
                 ui->end_tab_item(u);
@@ -5532,7 +5555,7 @@ CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(CabbirdPlug
     }
     descriptor->id = StringView("cabbird.better-pose");
     descriptor->name = StringView("Better Pose");
-    descriptor->author = StringView("Cabbird");
+    descriptor->author = StringView("Cabbird / CarolBicsi");
     descriptor->version = StringView("1.0.0");
     descriptor->on_load = Load;
     descriptor->on_start = Start;

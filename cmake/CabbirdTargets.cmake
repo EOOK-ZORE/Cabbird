@@ -1,6 +1,12 @@
 # Host libraries. The runtime kernel is independent of the renderer and Unity adapter.
 
-set(CABBIRD_DEFS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+if(NOT CABBIRD_LITERAL_KEY)
+    string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef cabbird_literal_key_hex)
+    set(CABBIRD_LITERAL_KEY "0x${cabbird_literal_key_hex}ULL" CACHE STRING "Per-build literal key")
+endif()
+
+set(CABBIRD_DEFS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS
+    CABBIRD_LITERAL_KEY=${CABBIRD_LITERAL_KEY})
 
 set(CABBIRD_IMGUI_CORE_SOURCES
     "${imgui_SOURCE_DIR}/imgui.cpp"
@@ -72,6 +78,7 @@ set(CABBIRD_CORE_SOURCES
     src/core/status.cpp
     src/render/dx11/overlay.cpp
     src/render/dx11/embedded_discovery.cpp
+    src/render/dx11/embedded_proxy_swap_chain.cpp
     src/render/dx11/embedded_bridge.cpp
     src/render/dx11/embedded_renderer.cpp
     src/render/dx11/embedded_input.cpp
@@ -130,7 +137,7 @@ set_target_properties(cabbird_manual_map PROPERTIES
 target_compile_options(cabbird_manual_map PRIVATE
     $<$<COMPILE_LANGUAGE:C,CXX>:/W3 /EHsc>
 )
-target_link_libraries(cabbird_manual_map PUBLIC psapi)
+target_link_libraries(cabbird_manual_map PUBLIC psapi taskschd)
 
 add_library(cabbird_mem STATIC
     src/mem/memory.cpp
@@ -156,6 +163,7 @@ set(CABBIRD_PORTED_SOURCES
       src/game/unity/dispatch_tick_hook.cpp
       src/game/unity/unity_build_profile.cpp
       src/game/unity/unity_metadata.cpp
+      src/game/unity/unity_method_hook.cpp
     src/plugin/semver.cpp
     src/plugin/plugin_package.cpp
     src/repository/artifact_crypto.cpp
@@ -210,11 +218,10 @@ set(CABBIRD_PORTED_SOURCES
     src/ui/ui_resource_registry.cpp
     src/ui/host_ui_service.cpp
     src/ui/platform_host.cpp
+    src/ui/standalone_ui_resource_render_backend.cpp
     src/repository/safe_zip.cpp
     src/diagnostics/pipe_server.cpp
     src/diagnostics/diagnostic_pipe_service.cpp
-    src/diagnostics/runtime_recovery.cpp
-    src/diagnostics/runtime_crash_coordinator.cpp
     src/diagnostics/analyzer.cpp
     src/launcher/configuration.cpp
 )

@@ -1,5 +1,9 @@
 # Pinned dependencies; CABBIRD_DEPS_SOURCE_DIR optionally reuses local source trees.
 
+# Populate dependencies directly instead of starting an MSBuild sub-build for each.
+if(POLICY CMP0168)
+    cmake_policy(SET CMP0168 NEW)
+endif()
 include(FetchContent)
 
 if(NOT CABBIRD_DEPS_SOURCE_DIR)

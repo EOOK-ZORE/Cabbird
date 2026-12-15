@@ -4,6 +4,9 @@
 [API 参考：约定与总览](../api-reference/README.md) 与
 [生命周期与 Core 服务](../api-reference/lifecycle-and-core.md)，本文只讲怎么把它组装起来。
 
+独立插件仓库可从 [CabbirdAP/CabbirdPluginTemplate](https://github.com/CabbirdAP/CabbirdPluginTemplate) 的
+**Use this template** 创建，包含公开 SDK 消费、中文本地化、宿主管理窗口和 GitHub Actions 打包发布。
+
 ## 1. 最小包结构
 
 ```
@@ -298,3 +301,36 @@ write_atomic(...)  /* 校验后原子替换 */
 修改后运行 `pwsh -NoProfile -File tools/check_plugin_profiles.ps1`，再构建受影响插件。
 在 Lifecycle/Worker 加载后，Game/Render 只读取解析好的快照；入口或字段校验失败时按具体原因降级。
 示例格式与只读元数据服务见 [兼容资料与元数据](../api-reference/compatibility-profiles.md)。
+
+## 发布到插件源
+
+插件源是 UTF-8 JSON 数组，主仓库的 [`pluginmaster.json`](../../pluginmaster.json)
+是预置目录。每项的 `InternalName`、`Version`、`ApiMajor` 和 `Games` 必须与包内 manifest 一致。
+下载链接使用固定版本的 HTTPS ZIP 地址；ZIP 根目录必须直接包含 `manifest.json`、`plugin.dll`
+和所需的 `locales/`、`assets/`、`profile/`，不能再套一层插件目录。
+
+```json
+[
+  {
+    "Name": "My Plugin",
+    "InternalName": "com.example.my-plugin",
+    "Version": "1.0.0",
+    "Author": "Your Name",
+    "Punchline": "Your plugin summary",
+    "Description": "Your plugin summary",
+    "Games": ["ap"],
+    "ApiMajor": 1,
+    "Tags": [],
+    "RepoUrl": "https://github.com/OWNER/REPOSITORY",
+    "DownloadLinkInstall": "https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/com.example.my-plugin-1.0.0.zip",
+    "DownloadLinkUpdate": "https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/com.example.my-plugin-1.0.0.zip"
+  }
+]
+```
+
+`PluginTemplate` 在推送与 manifest 版本一致的 `v<version>` 标签后，自动构建、校验并发布 ZIP 和
+`pluginmaster.json`。作者可以把自己仓库的
+`https://github.com/OWNER/REPOSITORY/releases/latest/download/pluginmaster.json`
+作为独立源；这条目录链接稳定，目录中的 ZIP 链接仍指向固定版本。
+需要进入预置目录时，提交主仓库 `pluginmaster.json` 的 PR，附上已发布的条目；更新时替换相同
+`InternalName` 的条目。尚未发布的插件不进入预置目录；模板仓库提供已发布的示例插件供验证完整安装流程。

@@ -6,6 +6,7 @@
  * file installs a thunk that changes nothing about the ABI.
  */
 
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/dispatch_tick_hook.hpp"
 
 #include "cabbird/unity_build_profile.hpp"

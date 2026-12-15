@@ -55,10 +55,17 @@ set "BUILD_DIR=%~dp0.build\windows-vs2022"
 
 :run
 set "PACKAGE_DIR=%BUILD_DIR%\game-package"
-"%CMAKE%" --preset %CONFIGURE_PRESET% "-DCABBIRD_BUILD_TEST_FIXTURES=%BUILD_FIXTURES%"
-if errorlevel 1 exit /b %errorlevel%
-rem MSBuild fails before useful output when --parallel is passed here.
-"%CMAKE%" --build --preset %BUILD_PRESET%
+rem Skip redundant CMake reconfigure when CMakeCache.txt already matches the requested options
+rem (MSBuild ZERO_CHECK still automatically reconfigures whenever CMakeLists.txt changes).
+set "NEED_CONFIGURE=1"
+if exist "%BUILD_DIR%\CMakeCache.txt" (
+    findstr /x /c:"CABBIRD_BUILD_TEST_FIXTURES:BOOL=%BUILD_FIXTURES%" "%BUILD_DIR%\CMakeCache.txt" >nul 2>nul && set "NEED_CONFIGURE=0"
+)
+if "%NEED_CONFIGURE%"=="1" (
+    "%CMAKE%" --preset %CONFIGURE_PRESET% "-DCABBIRD_BUILD_TEST_FIXTURES=%BUILD_FIXTURES%"
+    if errorlevel 1 exit /b %errorlevel%
+)
+"%CMAKE%" --build --preset %BUILD_PRESET% --parallel
 if errorlevel 1 exit /b %errorlevel%
 echo Installing GameRuntime to "%PACKAGE_DIR%"
 "%CMAKE%" --install "%BUILD_DIR%" --config RelWithDebInfo --prefix "%PACKAGE_DIR%" --component GameRuntime

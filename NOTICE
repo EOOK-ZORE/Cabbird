@@ -3,7 +3,7 @@ Cabbird third-party notices
 
 Cabbird is distributed under the GNU Affero General Public License version 3
 (AGPL-3.0-only). See LICENSE in this distribution for the complete project
-license; the same identifier is declared by every bundled plugin manifest.
+license. Bundled plugin manifests retain their authors and declared licenses.
 
 The distributed binaries incorporate or redistribute the following third-party
 components. Their license texts are provided under third_party/licenses.
@@ -50,6 +50,18 @@ Windows, Direct3D, DXGI, Segoe UI, Unity, IL2CPP and Azur Promilia are names or
 products of their respective owners. They are not redistributed as third-party
 source components by this repository.
 
+Feature integrations retain code and data from CabbirdAP/Kibo, the CarolBcsi
+maintenance branches of Kibo (7070de6) and Cabbird (3ab4e4d), and the Traditional
+Chinese contribution package supplied with this integration. Original plugin
+authors are retained in their manifests. RouteCapture and automatic collection
+originate from Azur's AzurPlugins in LA-Sakuya/Cabbird; TrialKibo retains W//Z's
+original manifest.
+
+The optional release/crafting helper sources derive from Kibo and remain under
+tools/. Python helpers and their dependencies are excluded from the default
+build and runtime distribution. Their standalone dependencies are pinned in
+tools/automation_requirements.txt.
+
 The bundled StatusBar plugin is ported from Anomaly's StatusBar by b1ank under
 AGPL-3.0-only. Its Material Symbols Rounded font subset is redistributed under
-Apache-2.0, with the full license in the plugin's assets/MaterialSymbols-LICENSE.txt.
+Apache-2.0, with the full license in the plugin's assets/MaterialSymbols-LICENSE.

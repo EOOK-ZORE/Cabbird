@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "locale": "zh-CN",
   "messages": {
+    "hotkeys.unavailable": "请选择其他快捷键",
     "window.title": "自定义 UID",
     "plugin.description": "修改客户端界面显示的 UID",
-    "uid.waiting": "等待游戏加载",
     "uid.original": "原始 UID：{0}",
     "settings.display": "显示 UID",
     "settings.hide-prefix": "隐藏 UID 前缀",
@@ -22,6 +22,18 @@
     "runtime.access-failed": "IL2CPP 访问失败",
     "runtime.hook-unavailable": "经元数据验证的水印 Hook 服务不可用",
     "runtime.identity-mismatch": "水印文本与当前玩家身份不匹配",
-    "runtime.profile-unavailable": "水印入口或玩家身份调用关系未通过 Profile 验证"
+    "runtime.profile-unavailable": "水印入口或玩家身份调用关系未通过 Profile 验证",
+    "hotkeys.title": "快捷键",
+    "hotkeys.listening": "按下按键",
+    "hotkeys.clear": "清除",
+    "hotkeys.control": "Ctrl",
+    "hotkeys.shift": "Shift",
+    "hotkeys.alt": "Alt",
+    "hotkeys.super": "Win",
+    "hotkeys.hold": "按住",
+    "hotkeys.unbound": "未绑定",
+    "hotkeys.key-code": "按键 {0}",
+    "hotkeys.mouse": "鼠标 {0}",
+    "settings.enabled": "自定义 UID 显示"
   }
 }

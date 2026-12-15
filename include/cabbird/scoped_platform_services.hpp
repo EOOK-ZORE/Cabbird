@@ -3,6 +3,7 @@
 #include "cabbird/pattern_service.hpp"
 #include "cabbird/plugin_scope.hpp"
 #include "cabbird/sdk/services/interop.h"
+#include "cabbird/sdk/services/unity_method_hook.h"
 #include "cabbird/sdk/services/platform.h"
 #include "cabbird/sdk/services/game_lifecycle.h"
 
@@ -211,6 +212,15 @@ public:
         const CabbirdHookRequestV1* request,
         std::uintptr_t* original,
         CabbirdGenerationHandleV1* handle) noexcept;
+    [[nodiscard]] CabbirdStatusV1 CreateUnityMethodHook(
+        const ScopedPluginServiceOwner& owner,
+        const CabbirdUnityMethodHookRequestV1* request,
+        CabbirdUnityMethodHookInfoV1* info) noexcept;
+    [[nodiscard]] CabbirdStatusV1 RefreshUnityMethodHook(
+        const ScopedPluginServiceOwner& owner, CabbirdGenerationHandleV1 handle) noexcept;
+    [[nodiscard]] CabbirdStatusV1 WithUnityMethodHookRuntime(
+        const ScopedPluginServiceOwner& owner, CabbirdGenerationHandleV1 callback_lease,
+        CabbirdIl2CppCallbackV2 callback, void* callback_user) noexcept;
     [[nodiscard]] CabbirdStatusV1 ReleaseHook(
         const ScopedPluginServiceOwner& owner, CabbirdGenerationHandleV1 handle) noexcept;
     [[nodiscard]] CabbirdStatusV1 BeginHookCallback(

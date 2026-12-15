@@ -79,6 +79,10 @@
     {
       "id": "cabbird.interop.hook",
       "minVersion": 1
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
     }
   ],
   "capabilities": [
@@ -93,6 +97,7 @@
     "unity-player-snapshot",
     "unity-player-teleport",
     "unity-player-motion",
-    "interop-hook"
+    "interop-hook",
+    "input"
   ]
 }

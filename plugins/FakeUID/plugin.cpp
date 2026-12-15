@@ -1,4 +1,5 @@
 #include "cabbird/sdk/localization.hpp"
+#include "cabbird/plugin_support/feature_hotkeys.hpp"
 #include "cabbird/sdk/services/platform.h"
 #include "cabbird/sdk/services/ui.h"
 #include "cabbird/sdk/services/ui_resources.h"
@@ -40,7 +41,9 @@ const CabbirdConfigServiceV1* g_config{};
 const CabbirdIl2CppServiceV1* g_il2cpp{};
 const CabbirdSchedulerServiceV1* g_scheduler{};
 std::mutex g_mutex;
-fake_uid::Settings g_active{};
+fake_uid::Settings g_active{}; // Desired settings only.
+std::unique_ptr<cabbird::plugins::FeatureHotkeys> g_hotkeys;
+bool g_effective_enabled{}; // Game domain only.
 bool g_running{};
 const CabbirdWindowServiceV1* g_windows{};
 CabbirdGenerationHandleV1 g_window{};
@@ -101,11 +104,11 @@ void CopyEditor(fake_uid::Settings& request) {
 }
 void CABBIRD_CALL Draw(void*, const CabbirdUiServiceV1*) {
     std::scoped_lock lock(g_mutex);
-    if (!g_ui) return;
+    if (!g_ui) {g_hotkeys->CancelCapture();return;}
     std::int32_t visible{};
-    if (!g_window.id || !cabbird::sdk::Succeeded(g_windows->begin(g_windows->user, g_window, 0, &visible))) return;
+    if (!g_window.id || !cabbird::sdk::Succeeded(g_windows->begin(g_windows->user, g_window, 0, &visible))) {g_hotkeys->CancelCapture();return;}
     struct EndWindow { ~EndWindow() { static_cast<void>(g_windows->end(g_windows->user, g_window)); } } end;
-    if (!visible) return;
+    if (!visible) {g_hotkeys->CancelCapture();return;}
     auto* ui = g_ui;
     bool changed{};
     if (ui->get_window_size) {
@@ -114,18 +117,16 @@ void CABBIRD_CALL Draw(void*, const CabbirdUiServiceV1*) {
             (width != g_width || height != g_height)) { g_width = width; g_height = height; changed = true; }
     }
     const fake_uid::Status state = fake_uid::Snapshot();
-    char original_line[96]{};
-    const auto waiting = g_text.Text("uid.waiting", "Waiting for game");
-    const std::string_view original_value = state.original_uid[0] ? std::string_view(state.original_uid) :
-        (state.original_text[0] ? std::string_view(state.original_text) : std::string_view(waiting));
-    const std::array<std::string_view, 1> original{original_value};
-    std::snprintf(original_line, sizeof(original_line), "%s", g_text.Format("uid.original", "Original UID: {0}", original).c_str());
-    ui->text(ui->user, StringView(original_line));
+    if (state.original_uid[0] || state.original_text[0]) {
+        const std::string_view original_value = state.original_uid[0] ? std::string_view(state.original_uid) : std::string_view(state.original_text);
+        const std::array<std::string_view, 1> original{original_value};
+        ui->text(ui->user, StringView(g_text.Format("uid.original", "Original UID: {0}", original)));
+    }
     changed |= ui->input_text(ui->user, StringView(g_text.Text("settings.display", "Display UID")), g_display, sizeof(g_display), 0) != 0;
     changed |= ui->checkbox(ui->user, StringView(g_text.Text("settings.hide-prefix", "Hide UID prefix")), &g_hide_prefix) != 0;
     if (changed) {
         auto request = g_active; CopyEditor(request); std::string error;
-        if (fake_uid::Configure(request, error)) { g_active = request; SaveConfig(); }
+        if (fake_uid::ValidateSettings(request, error)) { g_active = request; SaveConfig(); }
         else fake_uid::LogFailure(error);
     }
     const int usable = g_running;
@@ -134,7 +135,7 @@ void CABBIRD_CALL Draw(void*, const CabbirdUiServiceV1*) {
         CopyEditor(request);
         request.enabled = 1;
         std::string error;
-        if (fake_uid::Configure(request, error)) {
+        if (fake_uid::ValidateSettings(request, error)) {
             g_active = request;
             SaveConfig();
         } else {
@@ -144,9 +145,10 @@ void CABBIRD_CALL Draw(void*, const CabbirdUiServiceV1*) {
     if (ui->button_enabled(ui->user, StringView(g_text.Text("action.revert", "Revert to original")), 0, 0, usable)) {
         g_active.enabled = 0;
         std::string error;
-        if (fake_uid::Configure(g_active, error)) SaveConfig();
+        if (fake_uid::ValidateSettings(g_active, error)) SaveConfig();
         else fake_uid::LogFailure("Restore request could not be queued.");
     }
+    g_hotkeys->Draw(g_ui);
 }
 CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** context) {
     if (!host || !context) return {CABBIRD_STATUS_V1_INVALID_ARGUMENT, 0, {}};
@@ -173,6 +175,7 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** context) 
         CABBIRD_SCHEDULER_SERVICE_V1_ID, CABBIRD_SCHEDULER_SERVICE_V1_VERSION).get();
     if (!g_config || !g_scheduler || g_scheduler->struct_size < sizeof(*g_scheduler) || !g_scheduler->schedule)
         return {CABBIRD_STATUS_V1_UNAVAILABLE, 0, {}};
+    g_hotkeys=std::make_unique<cabbird::plugins::FeatureHotkeys>();
     g_active = {};
     g_hide_prefix = g_active.hide_prefix;
     std::memcpy(g_display, g_active.display_uid, sizeof(g_display));
@@ -193,10 +196,21 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** context) 
     }
     fake_uid::Bind(g_il2cpp, metadata && metadata->struct_size >= sizeof(*metadata.get()) ? metadata.get() : nullptr,
         hooks && hooks->struct_size >= sizeof(*hooks.get()) ? hooks.get() : nullptr, refresh, identity);
+    const auto hotkeys=g_hotkeys->Bind(host,g_text,{{
+        "enabled", "settings.enabled", "Override UID display",
+        [] {std::scoped_lock lock(g_mutex);return bool(g_active.enabled);},
+        [](bool value,bool transient) {
+            g_effective_enabled=value;
+            if (!transient) {std::scoped_lock lock(g_mutex);g_active.enabled=value;SaveConfig();}
+        }, {}, {}
+    }});
+    if (!cabbird::sdk::Succeeded(hotkeys)) return hotkeys;
     g_game_lifecycle = services.Query<CabbirdGameLifecycleServiceV1>(CABBIRD_GAME_LIFECYCLE_SERVICE_V1_ID, 1).get();
     if (!g_game_lifecycle || g_game_lifecycle->struct_size < sizeof(*g_game_lifecycle) || !g_game_lifecycle->register_stop_cleanup ||
         !cabbird::sdk::Succeeded(g_game_lifecycle->register_stop_cleanup(g_game_lifecycle->user,
             [](void*) -> CabbirdStatusV1 {
+                if (!g_hotkeys->ReleaseHolds()) return {CABBIRD_STATUS_V1_FAILED,0,{}};
+                g_effective_enabled=false;
                 const auto status = fake_uid::RestoreForStop();
                 if (!cabbird::sdk::Succeeded(status)) fake_uid::LogFailure("Game watermark restoration failed during stop.");
                 return status;
@@ -204,9 +218,9 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** context) 
         return {CABBIRD_STATUS_V1_UNAVAILABLE, 0, {}};
     CopyEditor(g_active);
     std::string error;
-    if (!fake_uid::Configure(g_active, error)) {
+    if (!fake_uid::ValidateSettings(g_active, error)) {
         g_active.enabled = false;
-        static_cast<void>(fake_uid::Configure(g_active, error));
+        static_cast<void>(fake_uid::ValidateSettings(g_active, error));
         fake_uid::LogFailure("Stored settings were rejected; override disabled.");
     }
     return Ok();
@@ -224,7 +238,9 @@ CabbirdStatusV1 CABBIRD_CALL Start(void*) {
 CabbirdStatusV1 CABBIRD_CALL Stop(void*, std::uint32_t) {
     std::scoped_lock lock(g_mutex);
     g_running = false;
-    const bool saved = g_save.Flush();
+    const bool hotkeys_saved=g_hotkeys->Stop();
+    const bool settings_saved=g_save.Flush();
+    const bool saved=hotkeys_saved && settings_saved;
     const bool stopped = fake_uid::Shutdown(g_il2cpp);
     if (!stopped) fake_uid::LogFailure("Hook or managed handle cleanup failed during stop.");
     return stopped && saved ? Ok() : CabbirdStatusV1{CABBIRD_STATUS_V1_FAILED, 0, {}};
@@ -235,14 +251,22 @@ void CABBIRD_CALL Unload(void*) {
     g_text = {};
     g_game_lifecycle = nullptr; g_cleanup = {}; g_windows = nullptr; g_window = {};
     g_save.Reset();
+    g_hotkeys.reset();
     fake_uid::Bind(nullptr, nullptr, nullptr);
 }
 
 void CABBIRD_CALL Update(void*, double) {
+    fake_uid::Settings request;
     {
         std::scoped_lock lock(g_mutex);
         if (!g_running) return;
+        request=g_active;
+        g_effective_enabled=request.enabled;
     }
+    static_cast<void>(g_hotkeys->Update());
+    request.enabled=g_effective_enabled;
+    std::string error;
+    if (!fake_uid::Configure(request,error)) fake_uid::LogFailure(error);
     // Tick owns all managed objects. Do not hold the UI mutex over engine calls.
     // Keep ticking after Revert so original text can be restored before unload.
     fake_uid::Tick(g_il2cpp);
@@ -252,7 +276,7 @@ CabbirdStatusV1 CABBIRD_CALL SafeStart(void* context) { try { return Start(conte
 CabbirdStatusV1 CABBIRD_CALL SafeStop(void* context, std::uint32_t timeout) { try { return Stop(context, timeout); } catch (...) { return {CABBIRD_STATUS_V1_FAILED, 0, {}}; } }
 void CABBIRD_CALL SafeUnload(void* context) { try { Unload(context); } catch (...) {} }
 void CABBIRD_CALL SafeUpdate(void* context, double delta) { try { Update(context, delta); } catch (...) {} }
-void CABBIRD_CALL SafeDraw(void* context, const CabbirdUiServiceV1* ui) { try { Draw(context, ui); } catch (...) {} }
+void CABBIRD_CALL SafeDraw(void* context, const CabbirdUiServiceV1* ui) { try { Draw(context, ui); } catch (...) {if(g_hotkeys)g_hotkeys->CancelCapture();} }
 } // namespace
 
 std::string fake_uid::Tr(std::string_view key, std::string_view english) {

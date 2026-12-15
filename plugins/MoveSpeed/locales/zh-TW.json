@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "hotkeys.unavailable": "此快捷鍵無法使用，請改用其他組合",
+    "window.title": "移動速度",
+    "plugin.description": "調整角色與飛行坐騎的移動倍率，保留原本的跳躍曲線與全域時間速度",
+    "load.services": "所需的宿主服務不可用",
+    "load.schema": "無法註冊移速設定",
+    "enabled": "啟用",
+    "player-only": "僅調整受控實體",
+    "factor": "移動速度倍率",
+    "log.settings-invalid": "移動速度：已儲存設定無效，保留預設值",
+    "log.field": "移動速度：欄位 {0}.{1} 不相容",
+    "log.states": "移動速度：移動狀態中繼資料不相容，保留遊戲原有移動",
+    "log.metadata": "移動速度：{0} 的方法中繼資料不符，此路徑保持原樣",
+    "log.alias": "移動速度：{0} 共用了不相容的原生入口，此路徑保持原樣",
+    "log.hook": "移動速度：宿主無法建立 {0} 鉤子，此路徑保持原樣",
+    "log.save-queue": "移動速度：設定無法加入儲存佇列，將在停止時重試尚未儲存的變更",
+    "hotkeys.title": "快捷鍵",
+    "hotkeys.listening": "請按下快捷鍵…",
+    "hotkeys.clear": "清除",
+    "hotkeys.control": "Ctrl",
+    "hotkeys.shift": "Shift",
+    "hotkeys.alt": "Alt",
+    "hotkeys.super": "Win",
+    "hotkeys.hold": "按住",
+    "hotkeys.unbound": "未綁定",
+    "hotkeys.key-code": "按鍵 {0}",
+    "hotkeys.mouse": "滑鼠 {0}"
+  }
+}

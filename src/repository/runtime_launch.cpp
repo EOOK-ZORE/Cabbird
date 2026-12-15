@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/runtime_launch.hpp"
 
 #include "cabbird/sdk/version.h"
@@ -58,7 +59,7 @@ RuntimeLaunchResult ResolveRuntimeLaunch(const RuntimeLaunchOptions& options) no
         if (!IsRegularFile(core)) {
             return Failure(
                 RuntimeLaunchError::CoreUnavailable,
-                "Runtime does not contain Cabbird.Core.dll");
+                CABBIRD_TEXT("Runtime does not contain Cabbird.Core.dll"));
         }
         RuntimeLaunchResult result;
         result.core_path = core;

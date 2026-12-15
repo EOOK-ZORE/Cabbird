@@ -19,11 +19,13 @@ enum class LanguagePreference : std::uint8_t {
     Auto,
     EnUs,
     ZhCn,
+    ZhTw,
 };
 
 enum class Locale : std::uint8_t {
     EnUs,
     ZhCn,
+    ZhTw,
 };
 
 struct LanguagePreferenceParseResult final {

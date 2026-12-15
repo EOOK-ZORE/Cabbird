@@ -1,3 +1,5 @@
+// Plugin origin: b1ank; Cabbird port by 1pineappleduck.
+// Source: https://github.com/CarolBcsi/Cabbird/tree/e7017f4
 // Status Bar: a liquid glass strip with frame rate, 1% low, clock, CPU load and clock
 // speed, memory load and GPU load.
 //
@@ -957,8 +959,8 @@ CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(
     }
     *descriptor = {
         sizeof(*descriptor), CABBIRD_PLUGIN_API_V1_MAJOR, CABBIRD_PLUGIN_API_V1_MINOR,
-        StringView("cabbird.status-bar"), StringView("Status Bar"),
-        StringView("b1ank / Cabbird"), StringView("1.0.0"),
+        StringView("b1ank.status-bar"), StringView("Status Bar"),
+        StringView("b1ank"), StringView("1.0.0"),
         Load, Start, Stop, Unload, nullptr, Draw};
     return cabbird::sdk::Ok();
 }

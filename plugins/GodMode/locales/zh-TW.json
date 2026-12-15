@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "window.title": "無敵模式",
+    "plugin.description": "在插件管理中啟用後，為目前操控的角色套用遊戲原生無敵效果",
+    "log.apply": "無敵模式：無法套用遊戲原生無敵效果",
+    "log.restore": "無敵模式：無法移除本插件新增的無敵元素",
+    "log.binding": "無敵模式：遊戲中繼資料或原生入口與相容資料不符",
+    "log.profile": "無敵模式：相容資料不可用",
+    "log.entry": "無敵模式：{0} 方法入口與相容資料不符（RVA {1}）",
+    "log.detail": "無敵模式：階段 {0}；請求設定 {1}；實際設定 {2}；型別 {3}；唯一編號 {4}"
+  }
+}

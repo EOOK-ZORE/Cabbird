@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/repository_network.hpp"
 #include "cabbird/sdk/version.h"
 

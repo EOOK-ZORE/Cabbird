@@ -1,5 +1,5 @@
 # 插件 i18n 一致性门禁。
-#  - locales/zh-CN.json 的形状、key 合法性、消息非空、花括号转义，全部按宿主解析规则复刻；
+#  - locales/*.json 的形状、key 合法性、消息非空、花括号转义，全部按宿主解析规则复刻；
 #  - 代码里 Localizer、Tr("key","English") 与 StatusText / *_keys 表的 key 是否都在目录里；
 #  - 中文消息与英文回退的 {N} 占位符掩码是否完全一致（不一致宿主会静默回退英文）；
 #  - 非测试源码是否还残留中文字符串字面量；manifest 是否已交出英文回退并声明 cabbird.localization。
@@ -66,6 +66,10 @@ foreach ($name in $Plugin) {
     }
     $sourceFiles = @(Get-ChildItem $dir -Recurse -File -Include *.c,*.h,*.cpp,*.hpp |
         Where-Object { $_.Name -notmatch '_tests?\.cpp$|^tests?\.cpp$' })
+    # Header-only shared UI contributes keys to each package that uses it.
+    if ($sourceFiles | Select-String -Pattern '#\s*include\s*[<"]cabbird/plugin_support/feature_hotkeys\.hpp[>"]' -List) {
+        $sourceFiles += Get-Item (Join-Path (Split-Path $root -Parent) 'include/cabbird/plugin_support/feature_hotkeys.hpp')
+    }
     $sourceText = ($sourceFiles | ForEach-Object {
         (Get-Content -Encoding UTF8 $_.FullName | Where-Object { -not (Test-CommentOnlyLine $_) }) -join "`n"
     }) -join "`n"
@@ -149,6 +153,51 @@ foreach ($name in $Plugin) {
         $catalogKeys[$key] = [pscustomobject]@{ Text = $property.Value; Mask = Get-ArgumentMask $property.Value }
     }
 
+    foreach ($localizedPath in Get-ChildItem (Join-Path $dir 'locales') -File -Filter '*.json' |
+            Where-Object { $_.Name -cne 'zh-CN.json' }) {
+        $locale = $localizedPath.BaseName
+        if ($localizedPath.Length -gt 1MB) {
+            Write-Host "  ${locale}: 目录超过宿主 1 MiB 文件上限"; $ok = $false; continue
+        }
+        try {
+            $localized = Get-Content -Raw -Encoding UTF8 $localizedPath.FullName |
+                ConvertFrom-Json -NoEnumerate -ErrorAction Stop
+        } catch {
+            Write-Host "  ${locale}: 目录 JSON 无效"; $ok = $false; continue
+        }
+        if ($null -eq $localized -or $localized.GetType() -ne [System.Management.Automation.PSCustomObject] -or
+            $localized.schemaVersion -isnot [long] -and $localized.schemaVersion -isnot [int] -or
+            $localized.schemaVersion -ne 1 -or $localized.locale -cne $locale -or
+            $null -eq $localized.messages -or
+            $localized.messages.GetType() -ne [System.Management.Automation.PSCustomObject]) {
+            Write-Host "  ${locale}: schemaVersion、locale 或 messages 无效"; $ok = $false; continue
+        }
+        if (@($localized.messages.PSObject.Properties).Count -gt 4096) {
+            Write-Host "  ${locale}: 目录超过宿主 4096 条消息上限"; $ok = $false; continue
+        }
+        $localizedKeys = @{}
+        foreach ($property in $localized.messages.PSObject.Properties) {
+            $key = $property.Name
+            if ($key -cnotmatch '\A[a-z0-9._-]{1,255}\z' -or
+                $property.Value -isnot [string] -or $property.Value.Length -eq 0) {
+                Write-Host "  ${locale}: key 或消息无效: $key"; $ok = $false; continue
+            }
+            $mask = Get-ArgumentMask $property.Value
+            if ($null -eq $mask -or $property.Value.Contains([char]0x3002) -or
+                [Text.Encoding]::UTF8.GetByteCount($property.Value) -gt 65536) {
+                Write-Host "  ${locale}: 花括号、中文句号或消息长度无效: $key"; $ok = $false; continue
+            }
+            if ($catalogKeys.ContainsKey($key) -and $mask -ne $catalogKeys[$key].Mask) {
+                Write-Host "  ${locale}: 占位符不一致: $key"; $ok = $false
+            }
+            $localizedKeys[$key] = $true
+        }
+        $localizedMissing = @($catalogKeys.Keys | Where-Object { -not $localizedKeys.ContainsKey($_) })
+        if ($localizedMissing) {
+            Write-Host "  ${locale}: 目录缺失: $($localizedMissing -join ', ')"; $ok = $false
+        }
+    }
+
     # 宿主只读 window.title（插件列表显示名）与 plugin.description；缺 window.title 时列表永远显示
     # manifest 的英文名，plugin.name 则是没人读的死 key。
     if (-not ($catalogKeys.ContainsKey('window.title'))) {
@@ -163,7 +212,7 @@ foreach ($name in $Plugin) {
     foreach ($hostKey in @('window.title', 'plugin.description')) {
         if ($catalogKeys.ContainsKey($hostKey)) { $used[$hostKey] = 'host' }
     }
-    foreach ($file in Get-ChildItem $dir -Recurse -File -Include *.cpp,*.hpp) {
+    foreach ($file in $sourceFiles | Where-Object { $_.Extension -in '.cpp', '.hpp' }) {
         if ($file.Name -match 'tests') { continue }
         $source = (Get-Content -Encoding UTF8 $file.FullName | Where-Object { -not (Test-CommentOnlyLine $_) }) -join "`n"
         foreach ($match in [regex]::Matches($source, '\b\w+\s*\.\s*(?:Text|Format|Label)\s*\(\s*"([^"]+)"\s*,\s*"((?:[^"\\]|\\.)*)"')) {
@@ -177,7 +226,7 @@ foreach ($name in $Plugin) {
             $used[$match.Groups[1].Value] = $file.Name
             $english[$match.Groups[1].Value] = $match.Groups[2].Value
         }
-        foreach ($array in [regex]::Matches($source, '(?s)\b(?:constexpr|const)\s+StatusText\s+\w+\s*\[[^\]]*\]\s*=\s*\{(.*?)\};')) {
+        foreach ($array in [regex]::Matches($source, '(?s)\b(?:constexpr|const)\s+StatusText\s+\w+\s*\[[^\]]*\]\s*=\s*\{((?:"(?:[^"\\]|\\.)*"|[^"])*?)\};')) {
             foreach ($match in [regex]::Matches($array.Groups[1].Value, '\{\s*"([^"]+)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*\}')) {
                 if ($match.Groups[2].Value.Length -eq 0) { continue }
                 $used[$match.Groups[1].Value] = $file.Name
@@ -186,6 +235,15 @@ foreach ($name in $Plugin) {
         }
         foreach ($array in [regex]::Matches($source, '(?s)constexpr\s+std::array<[^>]*>\s+\w*keys\s*\{(.*?)\};')) {
             foreach ($item in [regex]::Matches($array.Groups[1].Value, '"([^"]+)"')) { $used[$item.Groups[1].Value] = $file.Name }
+        }
+        # Table-driven controls may have an operation id before the key/fallback
+        # pair. Look ahead so adjacent pairs in three-column tables both count.
+        foreach ($pair in [regex]::Matches($source, '(?="([a-z][a-z0-9._-]*)"\s*,\s*"((?:[^"\\]|\\.)*)")')) {
+            $key = $pair.Groups[1].Value
+            if ($catalogKeys.ContainsKey($key) -or $key.StartsWith('hotkeys.')) {
+                $used[$key] = $file.Name
+                $english[$key] = $pair.Groups[2].Value
+            }
         }
         # Local helper wrappers such as ScopedLabel("key","fallback"),
         # TextLocalized(ui,"key","fallback") and LocalizedStatus("key","fallback")
@@ -197,9 +255,9 @@ foreach ($name in $Plugin) {
         # Catalog-namespaced literals also appear in static tables and as keys
         # handed to helpers through variables. File names that merely start with a
         # catalog namespace (e.g. "settings.txt") are not user copy.
-        foreach ($match in [regex]::Matches($source, '"(?<key>(?:window|plugin|settings|developer|overlay)\.[a-z0-9._-]+)"')) {
+        foreach ($match in [regex]::Matches($source, '"(?<key>(?:window|plugin|settings|developer|overlay|hotkeys)\.[a-z0-9._-]+)"')) {
             $key = $match.Groups['key'].Value
-            if ($key -match '\.(txt|json|jsonl|ini|log|dll|exe|xml|csv|zip|png|bin)$') { continue }
+            if ($key -match '\.(txt|json|jsonl|ini|log|dll|exe|xml|csv|zip|png|bin|h|hpp|cpp)$') { continue }
             if (-not $used.ContainsKey($key)) { $used[$key] = $file.Name }
         }
     }

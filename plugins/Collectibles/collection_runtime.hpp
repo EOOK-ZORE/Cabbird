@@ -294,7 +294,9 @@ public:
             if (!entry) return Error(std::string(kShapes[i].klass) + '.' + kShapes[i].method + " profile: " + entry.error);
             entries_[i] = entry.address;
         }
-        if (!receipt_.Bind(view, profile_, core_)) return Error("native reward response observer profile unavailable");
+        std::string receiptFailure;
+        if (!receipt_.Bind(view, profile_, core_, receiptFailure))
+            return Error("native reward response observer unavailable: " + receiptFailure);
         if (!receipt_.CheckProof(profile_, "nativeChestAction")) return Error("native immediate chest callback proof unavailable");
         if (!receipt_.CheckProof(profile_, "puzzleGateStateRoute")) return Error("native puzzle state-output route proof unavailable");
         const auto& route = profile_.symbol("puzzleGateStateRoute").candidates.front().values;

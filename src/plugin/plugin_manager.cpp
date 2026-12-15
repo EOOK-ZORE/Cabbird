@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/plugin_manager.hpp"
 
 #include "cabbird/json.hpp"
@@ -23,10 +24,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <charconv>
 #include <chrono>
 #include <cstring>
-#include <deque>
+#include <numeric>
 #include <fstream>
 #include <future>
 #include <iomanip>
@@ -116,72 +116,18 @@ constexpr std::wstring_view kPluginCacheOwnerFile{L".owner.lock"};
 constexpr std::array<std::uint8_t, 8> kPngSignature{
     0x89U, 0x50U, 0x4eU, 0x47U, 0x0dU, 0x0aU, 0x1aU, 0x0aU};
 
-std::optional<DWORD> CacheDirectoryProcessId(const std::filesystem::path& directory) noexcept {
-    const std::string name = directory.filename().string();
-    if (name.empty()) return std::nullopt;
-    std::uint32_t value{};
-    const auto parsed = std::from_chars(name.data(), name.data() + name.size(), value);
-    if (parsed.ec != std::errc{} || parsed.ptr != name.data() + name.size() || value == 0) {
-        return std::nullopt;
-    }
-    return static_cast<DWORD>(value);
-}
-
-bool CacheDirectoryHasOwner(const std::filesystem::path& directory) noexcept {
-    const std::filesystem::path owner_file = directory / kPluginCacheOwnerFile;
-    const HANDLE owner = CreateFileW(
-        owner_file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (owner != INVALID_HANDLE_VALUE) {
-        CloseHandle(owner);
-        return false;
-    }
-    const DWORD error = GetLastError();
-    if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION) return true;
-    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return false;
-    return true;
-}
-
-void PruneStalePluginCaches(const std::filesystem::path& cache_root) noexcept {
-    std::vector<std::filesystem::path> stale;
-    std::error_code error;
-    for (std::filesystem::directory_iterator iterator(cache_root, error), end;
-         !error && iterator != end; iterator.increment(error)) {
-        const auto process_id = CacheDirectoryProcessId(iterator->path());
-        if (!process_id || !iterator->is_directory(error)) {
-            error.clear();
-            continue;
-        }
-        if (!CacheDirectoryHasOwner(iterator->path())) {
-            stale.push_back(iterator->path());
-        }
-    }
-    for (const std::filesystem::path& directory : stale) {
-        error.clear();
-        std::filesystem::remove_all(directory, error);
-    }
-}
-
 std::unique_ptr<PluginCacheOwnerLease> AcquirePluginCacheOwner(
-    const std::filesystem::path& cache_root,
     const std::filesystem::path& process_cache) {
-    PruneStalePluginCaches(cache_root);
-    std::error_code error;
-    std::filesystem::remove_all(process_cache, error);
-    error.clear();
-    std::filesystem::create_directories(process_cache, error);
-    if (error) {
-        throw std::filesystem::filesystem_error(
-            "plugin cache directory could not be created", process_cache, error);
-    }
+    // The fresh directory was reserved without deleting a previous cache.
     const std::filesystem::path owner_file = process_cache / kPluginCacheOwnerFile;
     const HANDLE owner = CreateFileW(
-        owner_file.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+        owner_file.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY, nullptr);
     if (owner == INVALID_HANDLE_VALUE) {
         const std::error_code owner_error(
             static_cast<int>(GetLastError()), std::system_category());
-        std::filesystem::remove_all(process_cache, error);
+        std::error_code error;
+        std::filesystem::remove(process_cache, error);
         throw std::filesystem::filesystem_error(
             "plugin cache ownership could not be acquired", owner_file, owner_error);
     }
@@ -192,6 +138,7 @@ void RemoveEmptyPluginCacheRoot(const std::filesystem::path& cache_root) noexcep
     std::error_code error;
     static_cast<void>(std::filesystem::remove(cache_root, error));
 }
+
 
 class ScopedLogThreadDomain final {
 public:
@@ -205,6 +152,17 @@ public:
 private:
     cabbird::LogThreadDomain previous_;
 };
+
+void LogPluginHostStartup(
+    const std::shared_ptr<cabbird::StructuredLogger>& logger,
+    std::string_view phase) {
+    if (logger == nullptr) return;
+    cabbird::LogDetails details;
+    details.thread_domain = cabbird::LogThreadDomain::Lifecycle;
+    details.event_id = "plugin.host.startup";
+    static_cast<void>(logger->Log(cabbird::LogLevel::Info, "plugin-manager",
+        "plugin_host=startup phase=" + std::string(phase), std::move(details)));
+}
 
 class ScopedPluginCallback final {
 public:
@@ -405,28 +363,79 @@ PersistentUiState ParseUiWindowState(
     return result;
 }
 
+using MonitorClock = std::chrono::steady_clock;
+
+std::int64_t MonitorSecond(MonitorClock::time_point time) {
+    return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
+}
+
+// Keep the current partial second separate from the 60 completed seconds.
+struct ActivityWindow {
+    struct Bucket {
+        std::int64_t second{-1};
+        std::uint64_t count{};
+        double milliseconds{};
+    };
+    std::array<Bucket, 61> buckets{};
+
+    void Record(std::int64_t second, double elapsed) {
+        if (second < 0) return;
+        auto& bucket = buckets[static_cast<std::size_t>(second) % buckets.size()];
+        if (bucket.second != second) bucket = {second};
+        ++bucket.count;
+        bucket.milliseconds += elapsed;
+    }
+
+    Bucket Read(std::int64_t second) const {
+        if (second < 0) return {};
+        const auto& bucket = buckets[static_cast<std::size_t>(second) % buckets.size()];
+        return bucket.second == second ? bucket : Bucket{};
+    }
+};
+
 struct CallbackMetrics {
     std::uint64_t calls{};
     std::uint64_t faults{};
     std::uint64_t slow_calls{};
-    std::deque<double> milliseconds;
+    std::array<double, 512> milliseconds{};
+    ActivityWindow activity;
+    mutable std::mutex mutex;
 
-    void Record(double elapsed, bool fault, double slow_threshold) {
+    void Record(double elapsed, bool fault, double slow_threshold, MonitorClock::time_point end) {
+        std::scoped_lock lock(mutex);
+        activity.Record(MonitorSecond(end), elapsed);
+        milliseconds[calls % milliseconds.size()] = elapsed;
         ++calls;
         if (fault) ++faults;
         if (elapsed >= slow_threshold) ++slow_calls;
-        milliseconds.push_back(elapsed);
-        if (milliseconds.size() > 512) milliseconds.pop_front();
     }
 
-    [[nodiscard]] CallbackMetricsView View() const {
-        CallbackMetricsView result{calls, faults, slow_calls};
-        if (milliseconds.empty()) return result;
-        std::vector<double> sorted(milliseconds.begin(), milliseconds.end());
-        std::sort(sorted.begin(), sorted.end());
+    [[nodiscard]] CallbackMetricsView View(std::int64_t now) const {
+        CallbackMetricsView result;
+        std::array<double, 512> sorted;
+        {
+            std::scoped_lock lock(mutex);
+            if (!calls) return result;
+            result.calls = calls;
+            result.faults = faults;
+            result.slow_calls = slow_calls;
+            sorted = milliseconds;
+            result.calls_last_second = activity.Read(now - 1).count;
+            auto& history = result.milliseconds_per_second;
+            auto second = now - static_cast<std::int64_t>(history.size());
+            for (float& value : history) value = static_cast<float>(activity.Read(second++).milliseconds);
+        }
+        const auto count = (std::min)(result.calls, sorted.size());
+        const auto end = sorted.begin() + count;
+        result.mean_milliseconds = std::accumulate(sorted.begin(), end, 0.0) / count;
+        result.peak_milliseconds = *std::max_element(sorted.begin(), end);
+        auto first = sorted.begin();
         const auto percentile = [&](double value) {
-            const auto index = static_cast<std::size_t>(value * static_cast<double>(sorted.size() - 1));
-            return sorted[index];
+            const auto index = static_cast<std::size_t>(value * static_cast<double>(count - 1));
+            const auto target = sorted.begin() + index;
+            std::nth_element(first, target, end);
+            first = target;
+            return *target;
         };
         result.p50_milliseconds = percentile(0.50);
         result.p95_milliseconds = percentile(0.95);
@@ -532,7 +541,7 @@ std::string NamespacedPluginWindowTitle(
     const std::string_view local_id = marker == std::string_view::npos
         ? raw : raw.substr(marker + 3U);
     std::string result(visible);
-    result += "###cabbird-plugin:";
+    result += CABBIRD_TEXT("###cabbird-plugin:");
     AppendHexIdentifier(result, context.plugin_id);
     result.push_back(':');
     AppendHexIdentifier(result, local_id);
@@ -1677,6 +1686,8 @@ struct WebCallbackBinding final {
 };
 
 struct PluginServiceContext {
+    mutable std::mutex log_mutex;
+    ActivityWindow log_activity;
     struct MotionRequest {
         const CabbirdUnityPlayerMotionServiceV1* adapter{};
         CabbirdGenerationHandleV1 native_handle{};
@@ -1726,6 +1737,7 @@ struct PluginServiceContext {
     CabbirdSignatureServiceV2 signature_v2{};
     CabbirdSignatureServiceV3 signature_v3{};
     CabbirdHookServiceV1 hook{};
+    CabbirdUnityMethodHookServiceV1 method_hook{};
     CabbirdPatchServiceV1 patch{};
     const CabbirdUiServiceV1* ui{};
     cabbird::UiResourceRegistry* ui_resources{};
@@ -1922,7 +1934,7 @@ CabbirdStatusV1 CABBIRD_CALL SubscribeOverlayV1(
         registration->active.store(true, std::memory_order_release);
         registration->ledger_token = context->scope->Register(
             cabbird::PluginResourceKind::Subscription,
-            "cabbird.unity.overlay.draw",
+            CABBIRD_TEXT("cabbird.unity.overlay.draw"),
             [registration] { RevokeOverlayRegistration(registration); });
         if (registration->ledger_token == 0) {
             RevokeOverlayRegistration(registration);
@@ -2311,6 +2323,10 @@ void CABBIRD_CALL LogV1(void* user, std::uint32_t level, CabbirdStringViewV1 mes
     auto callback = AcquireServiceCallback(context);
     if (context != nullptr && context->scope != nullptr && !callback) return;
     if (context != nullptr && context->manager != nullptr && g_manager == context->manager) {
+        {
+            std::scoped_lock lock(context->log_mutex);
+            context->log_activity.Record(MonitorSecond(MonitorClock::now()), 0);
+        }
         context->manager->LogPlugin(
             static_cast<CabbirdCoreLogLevelV1>(level), std::move(copy),
             context->plugin_id, context->generation);
@@ -2460,7 +2476,7 @@ CabbirdStatusV1 CABBIRD_CALL PlayerMotionAcquireV1(void* user,
             ~Adoption() { if (token && !complete) static_cast<void>(scope->Release(token)); }
         } adoption{context->scope};
         const auto resource = context->scope->Register(cabbird::PluginResourceKind::PlayerMotion,
-            "cabbird.unity.player-motion.request", [context, token] { RevokePlayerMotion(context, *token); });
+            CABBIRD_TEXT("cabbird.unity.player-motion.request"), [context, token] { RevokePlayerMotion(context, *token); });
         if (!resource) {
             return StatusV1(CABBIRD_STATUS_V1_UNAVAILABLE, "plugin scope is stopping");
         }
@@ -3061,6 +3077,28 @@ CabbirdStatusV1 CABBIRD_CALL CreateHookV1(
     });
 }
 
+CabbirdStatusV1 CABBIRD_CALL CreateUnityMethodHookV1(
+    void* user, const CabbirdUnityMethodHookRequestV1* request, CabbirdUnityMethodHookInfoV1* info) {
+    return InvokeScopedPlatform(user, [&](PluginServiceContext& context) {
+        return context.platform->CreateUnityMethodHook(ScopedPlatformOwner(context), request, info);
+    });
+}
+CabbirdStatusV1 CABBIRD_CALL RefreshUnityMethodHookV1(void* user, CabbirdGenerationHandleV1 handle) {
+    return InvokeScopedPlatform(user, [&](PluginServiceContext& context) {
+        return context.platform->RefreshUnityMethodHook(ScopedPlatformOwner(context), handle);
+    });
+}
+
+CabbirdStatusV1 CABBIRD_CALL WithUnityMethodHookRuntimeV1(
+    void* user, CabbirdGenerationHandleV1 lease, CabbirdIl2CppCallbackV2 callback, void* callback_user) {
+    auto* context = static_cast<PluginServiceContext*>(user);
+    if (!ValidServiceContext(context) || context->platform == nullptr)
+        return StatusV1(CABBIRD_STATUS_V1_INVALID_ARGUMENT, "plugin service context is invalid");
+    // The supplied lease already retains this generation through Freeze/drain.
+    try { return context->platform->WithUnityMethodHookRuntime(ScopedPlatformOwner(*context), lease, callback, callback_user); }
+    catch (...) { return StatusV1(CABBIRD_STATUS_V1_FAILED, "exception in method hook runtime callback"); }
+}
+
 CabbirdStatusV1 CABBIRD_CALL ReleaseHookV1(
     void* user, CabbirdGenerationHandleV1 handle) {
     return InvokeScopedPlatform(user, [&](PluginServiceContext& context) {
@@ -3602,7 +3640,7 @@ CabbirdStatusV1 CABBIRD_CALL WasPressedV1(
     return InvokeUiResourceService(user, [&](PluginServiceContext& context) {
         if (context.input == nullptr) return StatusV1(CABBIRD_STATUS_V1_UNAVAILABLE, "input is not ready");
         *pressed = context.input->WasPressed(
-            cabbird::InputControl::ForKey(static_cast<cabbird::InputKey>(virtual_key))) ? 1 : 0;
+            cabbird::InputControlForVirtualKey(static_cast<std::uint16_t>(virtual_key))) ? 1 : 0;
         return StatusV1(CABBIRD_STATUS_V1_OK);
     });
 }
@@ -3630,7 +3668,7 @@ CabbirdStatusV1 CABBIRD_CALL RegisterHotkeyV1(
         if (context.input == nullptr) return StatusV1(CABBIRD_STATUS_V1_UNAVAILABLE, "input is not ready");
         cabbird::HotkeySpec request;
         request.id = std::string(ServiceString(spec->id));
-        request.trigger = cabbird::InputControl::ForKey(static_cast<cabbird::InputKey>(spec->virtual_key));
+        request.trigger = cabbird::InputControlForVirtualKey(static_cast<std::uint16_t>(spec->virtual_key));
         request.modifiers = spec->modifiers;
         request.exact_modifiers = (spec->flags & CABBIRD_HOTKEY_V1_ALLOW_EXTRA_MODIFIERS) == 0;
         request.capture_policy = (spec->flags & CABBIRD_HOTKEY_V1_ALLOW_WHILE_UI_CAPTURED) != 0
@@ -3730,7 +3768,7 @@ CabbirdStatusV1 RegisterJsonNode(
     auto token = std::make_shared<std::uint64_t>(0);
     const std::uint64_t resource =
         context.scope->Register(
-            cabbird::PluginResourceKind::Json, "cabbird.json.value",
+            cabbird::PluginResourceKind::Json, CABBIRD_TEXT("cabbird.json.value"),
             [&context, token] { EraseJsonNode(&context, *token); });
     if (resource == 0) {
         return StatusV1(CABBIRD_STATUS_V1_UNAVAILABLE, "plugin scope is stopping");
@@ -4124,6 +4162,10 @@ CabbirdStatusV1 CABBIRD_CALL QueryServiceV1(
         *service = &context->signature;
         return StatusV1(CABBIRD_STATUS_V1_OK);
     }
+    if (id == CABBIRD_UNITY_METHOD_HOOK_SERVICE_V1_ID && minimum_version <= context->method_hook.service_version) {
+        *service = &context->method_hook;
+        return StatusV1(CABBIRD_STATUS_V1_OK);
+    }
     if (id == CABBIRD_HOOK_SERVICE_V1_ID &&
         minimum_version <= context->hook.service_version) {
         *service = &context->hook;
@@ -4513,13 +4555,11 @@ PluginManager::PluginManager(
     std::shared_ptr<cabbird::StructuredLogger> logger,
     cabbird::HotkeyDispatcher input_dispatcher,
     UiResourceWorkerDispatcher ui_resource_worker_dispatcher,
-    cabbird::IpcPost ipc_post,
-    PluginLoadPredicate load_predicate,
-    PluginActivationObserver activation_observer)
+    cabbird::IpcPost ipc_post)
     : root_(std::filesystem::absolute(root)),
       plugin_directory_(plugin_directory.is_absolute() ? std::move(plugin_directory)
                                                         : root_ / plugin_directory),
-      cache_directory_(plugin_directory_ / L".cache" / std::to_wstring(GetCurrentProcessId())),
+      cache_directory_(CreatePluginCacheDirectory(plugin_directory_)),
       memory_services_(cabbird::NormalizeCoreMemoryServices(std::move(memory_services))),
       callback_budgets_(callback_budgets),
       logger_(std::move(logger)),
@@ -4531,22 +4571,30 @@ PluginManager::PluginManager(
        input_service_(std::move(input_dispatcher)),
        ui_resource_worker_dispatcher_(std::move(ui_resource_worker_dispatcher)),
        ui_resource_worker_gate_(std::make_shared<UiResourceWorkerGate>()),
-       load_predicate_(std::move(load_predicate)),
-       activation_observer_(std::move(activation_observer)),
        lifecycle_ledger_(std::make_shared<cabbird::ResourceLedger>()),
-      platform_services_(std::make_unique<cabbird::ScopedPlatformServices>(
-          memory_services_, lifecycle_ledger_)),
-      ipc_registry_(std::make_unique<cabbird::IpcRegistry>(std::move(ipc_post))) {
+      platform_services_([this] {
+          LogPluginHostStartup(logger_, "platform-services");
+          return std::make_unique<cabbird::ScopedPlatformServices>(
+              memory_services_, lifecycle_ledger_);
+      }()),
+      ipc_registry_([this, &ipc_post] {
+          LogPluginHostStartup(logger_, "ipc-registry");
+          return std::make_unique<cabbird::IpcRegistry>(std::move(ipc_post));
+      }()) {
     if (g_manager != nullptr || g_process_quarantined) {
         throw std::logic_error("only one PluginManager may be active at a time");
     }
-    cache_owner_ = AcquirePluginCacheOwner(plugin_directory_ / L".cache", cache_directory_);
+    LogPluginHostStartup(logger_, "cache-owner");
+    cache_owner_ = AcquirePluginCacheOwner(cache_directory_);
     g_manager = this;
+    LogPluginHostStartup(logger_, "window-state");
     LoadPersistentUiWindowState();
     std::string state_error;
+    LogPluginHostStartup(logger_, "enablement");
     if (!enablement_store_.Load(&state_error)) {
         Log(CABBIRD_CORE_LOG_LEVEL_V1_ERROR, "plugin enablement load failed: " + state_error);
     }
+    LogPluginHostStartup(logger_, "constructed");
 }
 
 PluginManager::~PluginManager() {
@@ -4576,7 +4624,7 @@ PluginManager::~PluginManager() {
     } else {
         cache_owner_.reset();
         error.clear();
-        std::filesystem::remove_all(cache_directory_, error);
+        RemovePluginCacheTree(cache_directory_, error);
         RemoveEmptyPluginCacheRoot(plugin_directory_ / L".cache");
     }
     if (g_manager == this) g_manager = nullptr;
@@ -4641,6 +4689,10 @@ void PluginManager::SetTranslator(
     std::shared_ptr<const cabbird::Translator> translator) noexcept {
     if (!plugins_.empty() || !quarantined_plugins_.empty()) return;
     translator_ = std::move(translator);
+}
+
+void PluginManager::SetCompatibilityMode(const bool enabled) noexcept {
+    compatibility_mode_ = enabled;
 }
 
 void PluginManager::LogImpl(
@@ -4721,33 +4773,8 @@ std::vector<PluginStopDiagnostic> PluginManager::StopDiagnostics() const {
     return stop_diagnostics_;
 }
 
-bool PluginManager::LoadAllowed(const cabbird::PluginCatalogEntry& entry) const {
-    return entry.manifest && (!load_predicate_ || load_predicate_(*entry.manifest));
-}
-
-void PluginManager::PublishSuspended(const cabbird::PluginCatalogEntry& entry) {
-    if (!entry.manifest) return;
-    PluginView view;
-    view.id = entry.manifest->id;
-    view.name = entry.manifest->name;
-    view.author = entry.manifest->author;
-    view.version = entry.manifest->version.ToString();
-    view.source = entry.entry_file;
-    view.package_directory = entry.package_root;
-    view.visible = false;
-    view.enabled = false;
-    view.state = "suspended";
-    view.status_reason = "suspended by Runtime recovery policy";
-    disabled_plugins_[view.id] = std::move(view);
-}
-
 bool PluginManager::LoadCatalogEntry(const cabbird::PluginCatalogEntry& entry, std::string* failure) {
     if (failure != nullptr) failure->clear();
-    if (!LoadAllowed(entry)) {
-        PublishSuspended(entry);
-        if (failure != nullptr) *failure = "suspended by Runtime recovery policy";
-        return false;
-    }
     cabbird::PluginShadowResult staged;
     RunPluginLoadStep([&] { staged = shadow_store_.Stage(entry); });
     if (!staged.Ok()) {
@@ -4759,26 +4786,7 @@ bool PluginManager::LoadCatalogEntry(const cabbird::PluginCatalogEntry& entry, s
     const std::filesystem::path source = entry.entry_file;
     const std::filesystem::path binary = staged.shadow->entry_file;
     const std::filesystem::path package = entry.package_root;
-    const std::string plugin_id(staged.shadow->manifest.id);
-    const std::uint64_t generation = staged.shadow->generation;
-    const auto publish_activation = [&](bool entering) noexcept {
-        try {
-            if (activation_observer_) {
-                activation_observer_(plugin_id, generation, entering);
-            }
-        } catch (...) {
-        }
-    };
-    publish_activation(true);
-    try {
-        const bool loaded = LoadBinary(
-            source, binary, package, std::move(*staged.shadow), failure);
-        publish_activation(false);
-        return loaded;
-    } catch (...) {
-        publish_activation(false);
-        throw;
-    }
+    return LoadBinary(source, binary, package, std::move(*staged.shadow), failure);
 }
 
 bool PluginManager::Activate(LoadedPlugin& plugin) {
@@ -4958,6 +4966,10 @@ bool PluginManager::Activate(LoadedPlugin& plugin) {
         sizeof(CabbirdHookServiceV1), CABBIRD_HOOK_SERVICE_V1_VERSION,
         &plugin.service_context,
         CreateHookV1, ReleaseHookV1, BeginHookCallbackV1, EndHookCallbackV1};
+    plugin.service_context.method_hook = {
+        sizeof(CabbirdUnityMethodHookServiceV1), CABBIRD_UNITY_METHOD_HOOK_SERVICE_V1_VERSION,
+        &plugin.service_context, CreateUnityMethodHookV1, RefreshUnityMethodHookV1,
+        ReleaseHookV1, BeginHookCallbackV1, EndHookCallbackV1, WithUnityMethodHookRuntimeV1};
     plugin.service_context.patch = {
         sizeof(CabbirdPatchServiceV1), CABBIRD_PATCH_SERVICE_V1_VERSION,
         &plugin.service_context, ApplyPatchV1, ReleasePatchV1};
@@ -5230,7 +5242,7 @@ bool PluginManager::LoadBinary(
 
     cabbird::MappedPluginImage::LoadResult mapped;
     RunPluginLoadStep([&] {
-        mapped = cabbird::MappedPluginImage::Load(binary);
+        mapped = cabbird::MappedPluginImage::Load(binary, compatibility_mode_);
     });
     if (!mapped.Ok()) {
         reject("manual map failed for " + source.string() + ": " + mapped.error);
@@ -5426,10 +5438,6 @@ void PluginManager::LoadAll() {
     }
     for (const std::string& id : plan.load_order) {
         const cabbird::PluginCatalogEntry* entry = catalog.Find(id);
-        if (entry != nullptr && !LoadAllowed(*entry)) {
-            PublishSuspended(*entry);
-            continue;
-        }
         const auto decision = enablement.find(id);
         if (entry != nullptr && decision != enablement.end() && !decision->second.enabled) {
             disabled_view(*entry, "disabled", decision->second.reason);
@@ -5565,7 +5573,7 @@ bool PluginManager::ReconcileEnablement(
         const auto* entry = catalog.Find(plugin->view.id);
         if (decision != decisions.end() && decision->second.enabled &&
             node != nullptr && node->state == cabbird::PluginDependencyState::Ready &&
-            entry != nullptr && LoadAllowed(*entry)) {
+            entry != nullptr) {
             retained.insert(plugin->view.id);
         }
     }
@@ -5647,9 +5655,7 @@ bool PluginManager::ReconcileEnablement(
     for (const auto& [id, decision] : decisions) {
         const auto* entry = catalog.Find(id);
         if (entry == nullptr) continue;
-        if (!LoadAllowed(*entry)) {
-            PublishSuspended(*entry);
-        } else if (quarantined(id) || active(id)) {
+        if (quarantined(id) || active(id)) {
             disabled_plugins_.erase(id);
         } else if (decision.enabled) {
             disabled_plugins_.erase(id);
@@ -5663,10 +5669,6 @@ bool PluginManager::ReconcileEnablement(
         const auto decision = decisions.find(id);
         if (decision == decisions.end() || !decision->second.enabled || active(id)) continue;
         const cabbird::PluginCatalogEntry* entry = catalog.Find(id);
-        if (entry != nullptr && !LoadAllowed(*entry)) {
-            PublishSuspended(*entry);
-            continue;
-        }
         if (entry == nullptr || !entry->manifest || quarantined(id)) {
             loaded = false;
             continue;
@@ -6173,10 +6175,9 @@ void PluginManager::GameUpdate(double delta_seconds) {
             }
         }
         if (invoked) {
-            const double elapsed = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - started).count();
-            plugin->update_metrics.Record(
-                elapsed, fault, callback_budgets_.update_slow_milliseconds);
+            const auto end = MonitorClock::now();
+            const double elapsed = std::chrono::duration<double, std::milli>(end - started).count();
+            plugin->update_metrics.Record(elapsed, fault, callback_budgets_.update_slow_milliseconds, end);
             if (callback_evidence_observer_) {
                 try {
                     callback_evidence_observer_({
@@ -6294,10 +6295,6 @@ bool PluginManager::ReloadPackages(const std::vector<std::string>& package_names
     for (const std::string& id : plan.load_order) {
         if (!affected.contains(id)) continue;
         const cabbird::PluginCatalogEntry* entry = catalog.Find(id);
-        if (entry != nullptr && !LoadAllowed(*entry)) {
-            PublishSuspended(*entry);
-            continue;
-        }
         const auto decision = decisions.find(id);
         if (entry != nullptr && decision != decisions.end() && !decision->second.enabled) {
             publish_disabled(*entry, decision->second.reason);
@@ -6392,15 +6389,17 @@ void PluginManager::ApplyQueuedEnablementReload() {
             (reconciled ? "succeeded" : "failed"));
 }
 
-void PluginManager::Draw(void* imgui_context) {
+void PluginManager::Draw(void* imgui_context, const bool persistent_overlays_only) {
     g_draw_calls.fetch_add(1, std::memory_order_relaxed);
     const ScopedLogThreadDomain log_domain(cabbird::LogThreadDomain::Render);
     for (const auto& plugin : plugins_) {
         ReconcileWindowVisibility(*plugin);
-        const bool overlay_only = !plugin->view.visible;
+        if (persistent_overlays_only &&
+            !plugin->service_context.capabilities.HasCapability("ui-overlay-persistent")) continue;
+        const bool overlay_only = persistent_overlays_only || !plugin->view.visible;
         const bool draw_hidden_overlay = overlay_only &&
             plugin->service_context.capabilities.HasCapability("ui-overlay");
-        if (plugin->faulted || (!plugin->view.visible && !draw_hidden_overlay)) continue;
+        if (plugin->faulted || (overlay_only && !draw_hidden_overlay)) continue;
         auto callback = plugin->scope != nullptr
             ? plugin->scope->AcquireCallback(plugin->view.generation)
             : cabbird::PluginScope::CallbackLease{};
@@ -6447,10 +6446,9 @@ void PluginManager::Draw(void* imgui_context) {
             }
         }
         if (invoked) {
-            const double elapsed = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - started).count();
-            plugin->draw_metrics.Record(
-                elapsed, fault, callback_budgets_.draw_slow_milliseconds);
+            const auto end = MonitorClock::now();
+            const double elapsed = std::chrono::duration<double, std::milli>(end - started).count();
+            plugin->draw_metrics.Record(elapsed, fault, callback_budgets_.draw_slow_milliseconds, end);
             if (callback_evidence_observer_) {
                 try {
                     callback_evidence_observer_({
@@ -6487,9 +6485,31 @@ void PluginManager::SetUiService(const CabbirdUiServiceV1* service) {
     RetryWaitingPlugins();
 }
 
+bool PluginManager::HasHiddenRenderWork() const noexcept {
+    for (const auto& plugin : plugins_) {
+        if (plugin == nullptr || plugin->faulted || !plugin->started ||
+            plugin->descriptor_v1.on_draw == nullptr || ui_service_ == nullptr) {
+            continue;
+        }
+        if (plugin->service_context.capabilities.HasCapability("ui-overlay-persistent") &&
+            plugin->service_context.capabilities.HasCapability("ui-overlay")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void PluginManager::PublishInputFrame(
     const cabbird::InputFrameState& frame, const cabbird::InputUiCaptureState capture) {
     static_cast<void>(input_service_.AdvanceFrame(frame, capture));
+}
+
+cabbird::InputPollingInterest PluginManager::InputPollingInterest() const noexcept {
+    try {
+        return input_service_.PollingInterest();
+    } catch (...) {
+        return {};
+    }
 }
 
 void PluginManager::PublishUiCapture(const cabbird::InputUiCaptureState capture) {
@@ -7003,6 +7023,8 @@ PluginRuntimeDiagnosticsSnapshot PluginManager::DiagnosticsSnapshot() const {
                     plugin.service_context.notifications.service_version, true},
                 ServiceCandidate{CABBIRD_SIGNATURE_SERVICE_V1_ID,
                     plugin.service_context.signature_v3.service_version, true},
+                ServiceCandidate{CABBIRD_UNITY_METHOD_HOOK_SERVICE_V1_ID,
+                    plugin.service_context.method_hook.service_version, true},
                 ServiceCandidate{CABBIRD_HOOK_SERVICE_V1_ID,
                     plugin.service_context.hook.service_version, true},
                 ServiceCandidate{CABBIRD_PATCH_SERVICE_V1_ID,
@@ -7086,6 +7108,7 @@ PluginRuntimeDiagnosticsSnapshot PluginManager::DiagnosticsSnapshot() const {
             view.platform_diagnostics = std::move(diagnostics);
         };
 
+    const auto now = MonitorSecond(MonitorClock::now());
     const auto append_loaded = [&](const LoadedPlugin& plugin, const bool quarantined) {
         PluginView view = plugin.view;
         view.enabled = !quarantined;
@@ -7100,9 +7123,15 @@ PluginRuntimeDiagnosticsSnapshot PluginManager::DiagnosticsSnapshot() const {
         } else if (!plugin.faulted) {
             view.status_reason.clear();
         }
-        view.update_metrics = plugin.update_metrics.View();
-        view.draw_metrics = plugin.draw_metrics.View();
+        view.update_metrics = plugin.update_metrics.View(now);
+        view.draw_metrics = plugin.draw_metrics.View(now);
         populate_platform_diagnostics(plugin, view);
+        {
+            std::scoped_lock lock(plugin.service_context.log_mutex);
+            for (auto second = now - 60; second < now; ++second) {
+                view.platform_diagnostics.logs_last_minute += plugin.service_context.log_activity.Read(second).count;
+            }
+        }
         snapshot.plugins.push_back(std::move(view));
     };
 
@@ -7133,6 +7162,15 @@ std::string PluginManager::DiagnosticsJson() const {
             output += cabbird::json::Quote(values[index]);
         }
         output.push_back(']');
+    };
+    const auto callback_json = [](const CallbackMetricsView& metrics) {
+        return nlohmann::json{
+            {"calls", metrics.calls}, {"faults", metrics.faults},
+            {"callsLastSecond", metrics.calls_last_second},
+            {"msLastSecond", metrics.milliseconds_per_second.back()},
+            {"meanMs", metrics.mean_milliseconds}, {"peakMs", metrics.peak_milliseconds},
+            {"p50Ms", metrics.p50_milliseconds}, {"p95Ms", metrics.p95_milliseconds},
+            {"p99Ms", metrics.p99_milliseconds}}.dump();
     };
     for (std::size_t index = 0; index < snapshot.plugins.size(); ++index) {
         if (index != 0) output.push_back(',');
@@ -7169,7 +7207,10 @@ std::string PluginManager::DiagnosticsJson() const {
             ",\"textures\":" + std::to_string(resources.textures) +
             ",\"hotkeys\":" + std::to_string(resources.hotkeys) +
             "},\"queuedTasks\":" + std::to_string(platform.queued_tasks) +
-            ",\"callbacks\":{\"updateSlow\":" +
+            ",\"logsLastMinute\":" + std::to_string(platform.logs_last_minute) +
+            ",\"callbacks\":{\"update\":" + callback_json(plugin.update_metrics) +
+            ",\"draw\":" + callback_json(plugin.draw_metrics) +
+            ",\"updateSlow\":" +
                 std::to_string(plugin.update_metrics.slow_calls) +
             ",\"drawSlow\":" + std::to_string(plugin.draw_metrics.slow_calls) +
             ",\"scoped\":{\"calls\":" +

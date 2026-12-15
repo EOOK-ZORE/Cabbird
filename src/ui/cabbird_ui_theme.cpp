@@ -1,4 +1,5 @@
 // Shared palette tokens, responsive font atlas and rounded glass control geometry.
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/cabbird_ui_theme.hpp"
 #include "cabbird/liquid_glass.hpp"
 
@@ -127,6 +128,26 @@ constexpr CabbirdUiThemeColors kCabbirdHub{
     Color(0.350f, 0.350f, 0.350f), Color(0.161f, 0.161f, 0.161f, 0.98f),
 };
 
+// Anomaly's Naiwa palette: cream #ffeeba, yellow #fcce44 and dark cocoa text.
+constexpr CabbirdUiThemeColors kNaiwa{
+    Color(0.290f, 0.227f, 0.071f), Color(0.541f, 0.455f, 0.251f),
+    Color(1.000f, 0.933f, 0.729f), Color(1.000f, 0.965f, 0.847f),
+    Color(1.000f, 0.973f, 0.886f), Color(0.863f, 0.725f, 0.392f),
+    Color(1.000f, 0.965f, 0.847f), Color(1.000f, 0.925f, 0.690f),
+    Color(1.000f, 0.901f, 0.593f), Color(1.000f, 0.937f, 0.769f),
+    Color(1.000f, 0.890f, 0.564f), Color(1.000f, 0.855f, 0.418f),
+    Color(0.988f, 0.808f, 0.267f), Color(1.000f, 0.867f, 0.431f),
+    Color(0.910f, 0.706f, 0.141f), Color(0.988f, 0.808f, 0.267f, 0.16f),
+    Color(0.298f, 0.686f, 0.416f), Color(0.910f, 0.569f, 0.165f),
+    Color(0.851f, 0.325f, 0.310f), Color(0.290f, 0.565f, 0.851f),
+    Color(0.227f, 0.173f, 0.031f), Color(1.000f, 0.890f, 0.627f),
+    Color(1.000f, 0.910f, 0.682f), Color(1.000f, 0.945f, 0.788f),
+    Color(1.000f, 0.965f, 0.847f), Color(0.929f, 0.891f, 0.769f),
+    Color(0.941f, 0.863f, 0.682f), Color(0.863f, 0.725f, 0.392f),
+    Color(0.290f, 0.227f, 0.071f), Color(1.000f, 0.965f, 0.847f),
+    Color(0.863f, 0.725f, 0.392f), Color(1.000f, 0.973f, 0.886f, 0.98f),
+};
+
 constexpr CabbirdUiColor MixColor(
     const CabbirdUiColor& from, const CabbirdUiColor& to, const float amount) noexcept {
     return Color(
@@ -180,9 +201,9 @@ CabbirdUiThemeColors BuildCustomTheme(const CabbirdUiCustomColors& colors) noexc
 
 CabbirdUiCustomColors g_custom_colors;
 CabbirdUiThemeColors g_custom_theme = BuildCustomTheme(g_custom_colors);
-std::atomic<CabbirdUiPalette> g_palette{CabbirdUiPalette::Paper};
+std::atomic<CabbirdUiPalette> g_palette{CabbirdUiPalette::Naiwa};
 std::atomic<float> g_surface_alpha{1.0f};
-CabbirdUiThemeColors g_surface_theme = kPaper;
+CabbirdUiThemeColors g_surface_theme = kNaiwa;
 std::filesystem::path g_runtime_root;
 
 const CabbirdUiThemeColors& BaseTheme() noexcept {
@@ -193,8 +214,9 @@ const CabbirdUiThemeColors& BaseTheme() noexcept {
         case CabbirdUiPalette::Custom: return g_custom_theme;
         case CabbirdUiPalette::Moss: return kMoss;
         case CabbirdUiPalette::CabbirdHub: return kCabbirdHub;
+        case CabbirdUiPalette::Naiwa: return kNaiwa;
     }
-    return kPaper;
+    return kNaiwa;
 }
 
 void RefreshSurfaceTheme() noexcept {
@@ -247,7 +269,8 @@ constexpr ImWchar kGeneralPunctuation[] = {0x2000, 0x206F, 0};
 constexpr float kFontSizePixels = 13.0f;
 constexpr std::array kFontBakeScales{1.00f, 1.25f, 1.50f, 1.75f, 2.00f};
 std::vector<float> g_font_bake_scales{kFontBakeScales.begin(), kFontBakeScales.end()};
-constexpr std::string_view kFontNamePrefix{"Cabbird host "};
+const std::string kFontNamePrefix{CABBIRD_TEXT("Cabbird host ")};
+const std::string kCabbirdHubPaletteName{CABBIRD_TEXT("cabbirdhub")};
 
 const std::vector<unsigned char>* CachedFontBytes(
     const std::filesystem::path& path, const bool allow_read = false) noexcept {
@@ -321,7 +344,7 @@ const ImWchar* ChineseGlyphRanges(ImFontAtlas& atlas, const bool symbol_blocks) 
     auto& ranges = symbol_blocks ? g_chinese_host_ranges : g_chinese_own_ranges;
     if (ranges.empty()) {
         ImFontGlyphRangesBuilder builder;
-        builder.AddRanges(atlas.GetGlyphRangesChineseSimplifiedCommon());
+        builder.AddRanges(atlas.GetGlyphRangesChineseFull());
         builder.AddRanges(symbol_blocks ? symbols : kGeneralPunctuation);
         ImWchar codepoint = 0x4E00;
         for (const ImWchar offset : kCabbirdGb2312IdeographOffsets) {
@@ -395,14 +418,15 @@ CabbirdUiColor CabbirdUiSurfaceColor() noexcept {
 }
 
 CabbirdUiPalette ParseCabbirdUiPalette(const std::string_view value) noexcept {
-    // Unknown or removed preset names use Paper; other settings remain intact.
+    // Unknown or removed preset names use Naiwa; other settings remain intact.
     if (value == "moss") return CabbirdUiPalette::Moss;
     if (value == "aurora") return CabbirdUiPalette::Aurora;
     if (value == "ember") return CabbirdUiPalette::Ember;
     if (value == "paper") return CabbirdUiPalette::Paper;
-    if (value == "cabbirdhub") return CabbirdUiPalette::CabbirdHub;
+    if (value == kCabbirdHubPaletteName) return CabbirdUiPalette::CabbirdHub;
     if (value == "custom") return CabbirdUiPalette::Custom;
-    return CabbirdUiPalette::Paper;
+    if (value == "naiwa") return CabbirdUiPalette::Naiwa;
+    return CabbirdUiPalette::Naiwa;
 }
 
 std::string_view ToString(const CabbirdUiPalette palette) noexcept {
@@ -412,9 +436,10 @@ std::string_view ToString(const CabbirdUiPalette palette) noexcept {
         case CabbirdUiPalette::Ember: return "ember";
         case CabbirdUiPalette::Paper: return "paper";
         case CabbirdUiPalette::Custom: return "custom";
-        case CabbirdUiPalette::CabbirdHub: return "cabbirdhub";
+        case CabbirdUiPalette::CabbirdHub: return kCabbirdHubPaletteName;
+        case CabbirdUiPalette::Naiwa: return "naiwa";
     }
-    return "paper";
+    return "naiwa";
 }
 
 void SetCabbirdUiRuntimeRoot(std::filesystem::path root) noexcept {
@@ -483,10 +508,12 @@ void ApplyCabbirdUiStyle() noexcept {
     // The owning window paints the surface. Layout children remain transparent,
     // matching Anomaly; an opaque ChildBg creates white cards over that surface.
     colors[ImGuiCol_ChildBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    // Ordinary popups remain readable and opaque; a local glass surface may
-    // opt out explicitly, rather than making every menu reveal the game.
-    colors[ImGuiCol_PopupBg] = ImVec4(theme.popup_background.red,
-        theme.popup_background.green, theme.popup_background.blue, 1.0f);
+    // Popups, menus and tooltips receive a glass body from the renderer, so
+    // their own fill must stay out of its way.
+    colors[ImGuiCol_PopupBg] = glass
+        ? ImVec4(theme.popup_background.red, theme.popup_background.green,
+              theme.popup_background.blue, 0.0f)
+        : ImGuiColor(theme.popup_background);
     colors[ImGuiCol_Border] = ink(0.12f);
     colors[ImGuiCol_BorderShadow] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     colors[ImGuiCol_FrameBg] = ink(0.075f);

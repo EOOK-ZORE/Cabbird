@@ -2,6 +2,8 @@
  * impulse and gravity velocity. Never alter cached attributes or global time.
  */
 #include "cabbird/sdk/cpp.hpp"
+#include "cabbird/plugin_support/feature_hotkeys.hpp"
+#include "cabbird/sdk/services/game_lifecycle.h"
 #include "cabbird/sdk/localization.hpp"
 #include "cabbird/sdk/services/il2cpp.h"
 #include "cabbird/sdk/config_save_queue.hpp"
@@ -87,12 +89,15 @@ struct Context final {
     const CabbirdUnityMetadataServiceV1* metadata{};
     const CabbirdIl2CppServiceV1* il2cpp{};
     const CabbirdWindowServiceV1* windows{};
-    CabbirdGenerationHandleV1 window{};
+    const CabbirdGameLifecycleServiceV1* lifecycle{};
+    CabbirdGenerationHandleV1 window{}, cleanup{};
     cabbird::sdk::Localizer localizer;
+    cabbird::plugins::FeatureHotkeys hotkeys;
+    std::mutex settings_mutex;
     std::array<HookSlot,NativeCount> methods;
     std::uint32_t state_entity{}, steering_entity{}, handle_entity{}, entity_data{};
     std::atomic<DWORD> game_thread{};
-    std::atomic_bool requested_enabled{}, player_only{true};
+    std::atomic_bool requested_enabled{}, effective_enabled{}, player_only{true};
     std::uint32_t state_data{}, state_type{};
     std::array<std::uint32_t,5> move_states{};
     std::array<std::uint32_t,2> mount_jump_states{};
@@ -115,6 +120,23 @@ CabbirdStatusV1 Unavailable(Context& context, std::string_view key, std::string_
     g_load_error = context.localizer.Text(key, fallback);
     return {CABBIRD_STATUS_V1_UNAVAILABLE,0,StringView(g_load_error)};
 }
+CabbirdStatusV1 BindFeatureHotkeys(Context& c,const CabbirdHostApiV1* host) {
+    return c.hotkeys.Bind(host,c.localizer,{{
+        "enabled", "enabled", "Enabled",
+        [&c] {return c.requested_enabled.load();},
+        [&c](bool value,bool transient) {
+            if(transient){c.effective_enabled.store(value);return;}
+            std::scoped_lock lock(c.settings_mutex);
+            c.requested_enabled.store(value);c.effective_enabled.store(value);SettingsChanged(c);
+        }, {}, {}
+    }});
+}
+CabbirdStatusV1 CABBIRD_CALL Cleanup(void* raw) noexcept {
+    auto& c = *static_cast<Context*>(raw);
+    const bool released = c.hotkeys.ReleaseHolds();
+    c.effective_enabled.store(false);
+    return released ? Ok() : CabbirdStatusV1{CABBIRD_STATUS_V1_FAILED,0,{}};
+}
 CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* api, void** output) noexcept {
     if (!api || !output) return {CABBIRD_STATUS_V1_INVALID_ARGUMENT,0,{}};
     *output = nullptr;
@@ -129,10 +151,12 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* api, void** output) no
         c->player = host.Query<CabbirdUnityPlayerServiceV1>(CABBIRD_UNITY_PLAYER_SERVICE_V1_ID).get();
         c->metadata = host.Query<CabbirdUnityMetadataServiceV1>(CABBIRD_UNITY_METADATA_SERVICE_V1_ID).get();
         c->il2cpp = host.Query<CabbirdIl2CppServiceV1>(CABBIRD_IL2CPP_SERVICE_V1_ID).get();
+        c->lifecycle = host.Query<CabbirdGameLifecycleServiceV1>(CABBIRD_GAME_LIFECYCLE_SERVICE_V1_ID).get();
         c->windows = host.Query<CabbirdWindowServiceV1>(CABBIRD_WINDOW_SERVICE_V1_ID).get();
         const auto scheduler = host.Query<CabbirdSchedulerServiceV1>(CABBIRD_SCHEDULER_SERVICE_V1_ID);
         const auto ui = host.Query<CabbirdUiServiceV1>(CABBIRD_UI_SERVICE_V1_ID);
-        if (!c->core || c->core->struct_size < offsetof(CabbirdCoreServiceV1,read_memory)+sizeof(c->core->read_memory) ||
+        if (!c->lifecycle || c->lifecycle->struct_size < sizeof(*c->lifecycle) || !c->lifecycle->register_stop_cleanup || !c->lifecycle->unregister_stop_cleanup ||
+            !c->core || c->core->struct_size < offsetof(CabbirdCoreServiceV1,read_memory)+sizeof(c->core->read_memory) ||
             !c->core->read_memory || !c->core->log ||
             !c->hooks || c->hooks->struct_size < sizeof(*c->hooks) || !c->hooks->create || !c->hooks->release || !c->hooks->begin_callback || !c->hooks->end_callback ||
             !c->config || c->config->struct_size < sizeof(*c->config) || !c->config->register_schema || !c->config->read || !c->config->write_atomic ||
@@ -153,6 +177,10 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* api, void** output) no
         c->settings_warning.store(!LoadSettings(*c));
         if(c->settings_warning.load())c->core->log(c->core->user,CABBIRD_CORE_LOG_LEVEL_V1_WARNING,
             StringView(c->localizer.Text("log.settings-invalid","Move Speed: saved settings are invalid; defaults retained.")));
+        const auto hotkeys = BindFeatureHotkeys(*c,api);
+        if (!Succeeded(hotkeys)) return hotkeys;
+        const auto cleanup = c->lifecycle->register_stop_cleanup(c->lifecycle->user,Cleanup,c.get(),&c->cleanup);
+        if (!Succeeded(cleanup)) return cleanup;
         *output = c.release();
         return Ok();
     } catch (...) { return {CABBIRD_STATUS_V1_FAILED,0,{}}; }
@@ -178,11 +206,16 @@ CabbirdStatusV1 CABBIRD_CALL Stop(void* user,std::uint32_t) noexcept {
         // by its next Decorate; the game retains its normal acceleration.
         g_active.store(nullptr,std::memory_order_release);
         c.locomotion={};
+        const bool hotkeys_saved = c.hotkeys.Stop();
         if (c.save_failed.load()) SettingsChanged(c);
-        if (c.save_failed.load() || !c.save_queue.Flush()) return {CABBIRD_STATUS_V1_FAILED,0,{}};
+        const bool settings_saved = c.save_queue.Flush();
+        if (!hotkeys_saved || c.save_failed.load() || !settings_saved) return {CABBIRD_STATUS_V1_FAILED,0,{}};
         const auto released=c.windows->release_window(c.windows->user,c.window);
         if (!Succeeded(released) && released.code!=CABBIRD_STATUS_V1_NOT_FOUND) return released;
         c.window={};
+        const auto cleanup=c.lifecycle->unregister_stop_cleanup(c.lifecycle->user,c.cleanup);
+        if (!Succeeded(cleanup) && cleanup.code!=CABBIRD_STATUS_V1_NOT_FOUND) return cleanup;
+        c.cleanup={};
         return Ok();
     } catch (...) { return {CABBIRD_STATUS_V1_FAILED,0,{}}; }
 }
@@ -192,6 +225,8 @@ void CABBIRD_CALL Unload(void* user) noexcept {
 void CABBIRD_CALL Update(void* user,double delta) noexcept {
     auto& c=*static_cast<Context*>(user);
     try {
+        c.effective_enabled.store(c.requested_enabled.load());
+        static_cast<void>(c.hotkeys.Update());
         c.game_thread.store(GetCurrentThreadId(),std::memory_order_release);
         // Always renew player demand. An early NOT_FOUND is normal before the
         // world's next sample and must not prevent this generation from starting.
@@ -219,10 +254,13 @@ void CABBIRD_CALL Draw(void* user,const CabbirdUiServiceV1* ui) noexcept {
     try {
         int32_t visible{};
         const auto status=c.windows->begin(c.windows->user,c.window,0,&visible);
-        if(!Succeeded(status)) return;
+        if(!Succeeded(status)) {c.hotkeys.CancelCapture();return;}
         struct End final {Context& c;~End(){static_cast<void>(c.windows->end(c.windows->user,c.window));}} end{c};
-        if(visible && ui) DrawContents(c,ui);
-    } catch (...) {}
+        if(visible && ui) {
+            std::scoped_lock lock(c.settings_mutex);
+            DrawContents(c,ui); c.hotkeys.Draw(ui);
+        } else c.hotkeys.CancelCapture();
+    } catch (...) {c.hotkeys.CancelCapture();}
 }
 } // namespace
 CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(CabbirdPluginDescriptorV1* d) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cabbird/obfuscated_literal.hpp"
 #include <Windows.h>
 
 #include <string>
@@ -18,7 +19,7 @@ public:
     // Called under RuntimeControl::mutex, outside Loader Lock.
     [[nodiscard]] DWORD Acquire() {
         if (handle_ != nullptr) return ERROR_SUCCESS;
-        const auto name = L"Local\\Cabbird.Core.Owner." +
+        const auto name = CABBIRD_TEXT(L"Local\\Cabbird.Core.Owner.") +
             std::to_wstring(GetCurrentProcessId());
         const HANDLE candidate = CreateMutexW(nullptr, FALSE, name.c_str());
         const DWORD error = GetLastError();

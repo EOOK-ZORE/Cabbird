@@ -1,4 +1,5 @@
 #include "cabbird/plugin_support/spatial.hpp"
+#include "cabbird/plugin_support/feature_hotkeys.hpp"
 #include "cabbird/sdk/services/game_lifecycle.h"
 #include "cabbird/sdk/services/interop.h"
 #include "cabbird/sdk/services/player_motion.h"
@@ -54,7 +55,8 @@ constexpr std::uint32_t kDefaultTeleportKey = static_cast<std::uint32_t>('1');
 
 struct Settings {
     double distance{};
-    double fov{};
+    double fov{80.0}; // Kibo default, retained while the override is disabled.
+    int fovEnabled{};
     int freeCamera{};
     int lodFollow{1};
     float speed{kDefaultSpeed};
@@ -65,35 +67,32 @@ struct Settings {
 };
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Settings,
-    distance, fov, freeCamera, lodFollow, speed, toggleKey, teleportKey)
+    distance, fov, fovEnabled, freeCamera, lodFollow, speed, toggleKey, teleportKey)
 
 Json SettingsSchema() {
-    return ObjectSchema({
+    auto schema = ObjectSchema({
         {"distance", NumberSchema(kMinExtraDistance, kMaxExtraDistance)},
         {"fov", NumberSchema(0.0, kMaxFov)},
+        {"fovEnabled", ToggleSchema()},
         {"freeCamera", ToggleSchema()},
         {"lodFollow", ToggleSchema()},
         {"speed", NumberSchema(kMinSpeed, kMaxSpeed)},
         {"toggleKey", {{"type", "integer"}, {"minimum", 0}, {"maximum", 255}}},
         {"teleportKey", {{"type", "integer"}, {"minimum", 0}, {"maximum", 255}}}
     });
+    schema["required"]={"distance","fov","freeCamera","lodFollow","speed","toggleKey","teleportKey"};
+    return schema;
 }
 
 bool SettingsValid(const Settings& s) noexcept {
     return IsValidDistanceSetting(s.distance) &&
-           IsValidFovSetting(s.fov) &&
+           IsValidFovSetting(s.fov) && s.fov > 0.0 && Toggle(s.fovEnabled) &&
            Toggle(s.freeCamera) &&
            Toggle(s.lodFollow) &&
            Range(s.speed, kMinSpeed, kMaxSpeed) &&
            s.toggleKey <= 255U &&
            s.teleportKey <= 255U;
 }
-
-enum class CaptureTarget : int {
-    None = 0,
-    ToggleKey,
-    TeleportKey
-};
 
 struct HookSlot {
     CabbirdGenerationHandleV1 handle{};
@@ -129,8 +128,10 @@ struct Context {
 
     cabbird::sdk::Localizer text;
     ConfigStore config;
+    cabbird::plugins::FeatureHotkeys hotkeys;
     Settings settings;
-    std::mutex settingsMutex;  // Guards settings, hotkey capture, and hotkey handles.
+    std::mutex settingsMutex;  // Desired settings only.
+    bool previousFreeCamera{}; // Last effective Game frame, never serialized.
 
     // Host services.
     const CabbirdCoreServiceV1* core{};
@@ -148,15 +149,8 @@ struct Context {
     // Host handles.
     CabbirdGenerationHandleV1 window{};
     CabbirdGenerationHandleV1 cleanup{};
-    CabbirdGenerationHandleV1 toggleHotkey{};
-    CabbirdGenerationHandleV1 teleportHotkey{};
     CabbirdGenerationHandleV1 motionLease{};
     std::uint64_t motionEntity{};
-
-    // Hotkey capture state (Render thread under settingsMutex).
-    CaptureTarget captureTarget{CaptureTarget::None};
-    bool hotkeyError{};
-    CabbirdInputSnapshotV1 captureInput{sizeof(captureInput)};
 
     // Lock-free mirrors consumed by Game thread and detours.
     std::atomic_bool running{false};
@@ -289,103 +283,45 @@ void UpdateMotionHold(Context& c, const CabbirdUnityPlayerSnapshotV1& player, bo
 }
 
 void SyncAtomicSettings(Context& c) noexcept {
-    const bool prevFree = c.freeCamera.load(std::memory_order_relaxed);
-    const bool nextFree = c.settings.freeCamera != 0;
     c.distance.store(c.settings.distance, std::memory_order_relaxed);
-    c.fov.store(c.settings.fov, std::memory_order_relaxed);
-    c.freeCamera.store(nextFree, std::memory_order_relaxed);
+    c.fov.store(c.settings.fovEnabled ? c.settings.fov : 0.0, std::memory_order_relaxed);
+    c.freeCamera.store(c.settings.freeCamera != 0, std::memory_order_relaxed);
     c.lodFollow.store(c.settings.lodFollow != 0, std::memory_order_relaxed);
     c.speed.store(c.settings.speed, std::memory_order_relaxed);
-    if (!prevFree && nextFree) {
-        c.allowMoveCancelPass.store(true, std::memory_order_relaxed);
-    } else if (!nextFree) {
-        c.allowMoveCancelPass.store(false, std::memory_order_relaxed);
-    }
 }
 
 // Caller holds settingsMutex while callbacks are active.
 void SaveSettings(Context& c) {
-    SyncAtomicSettings(c);
     if (!c.config.Queue(Json(c.settings))) {
         LogOnceText(c, 1U << 2, c.text.Text("log.save", "Camera Tools: settings could not be queued for saving."));
     }
 }
 
-void CABBIRD_CALL OnToggleHotkey(void* raw, CabbirdGenerationHandleV1 handle,
-                                 const CabbirdInputSnapshotV1*) noexcept {
-    auto& c = *static_cast<Context*>(raw);
-    try {
-        std::scoped_lock lock(c.settingsMutex);
-        if (!c.running.load() || c.captureTarget != CaptureTarget::None ||
-            handle.id != c.toggleHotkey.id) {
-            return;
-        }
-        c.settings.freeCamera = c.settings.freeCamera ? 0 : 1;
-        SaveSettings(c);
-    } catch (...) {
-        LogOnceText(c, 1U << 4, c.text.Text("log.hotkey", "Camera Tools: hotkey callback failed."));
-    }
-}
-
-void CABBIRD_CALL OnTeleportHotkey(void* raw, CabbirdGenerationHandleV1 handle,
-                                   const CabbirdInputSnapshotV1*) noexcept {
-    auto& c = *static_cast<Context*>(raw);
-    try {
-        std::scoped_lock lock(c.settingsMutex);
-        if (!c.running.load() || c.captureTarget != CaptureTarget::None ||
-            handle.id != c.teleportHotkey.id) {
-            return;
-        }
-        if (!c.developerMode.load(std::memory_order_relaxed)) {
-            return;
-        }
-        c.teleportRequested.store(true, std::memory_order_release);
-    } catch (...) {
-        LogOnceText(c, 1U << 4, c.text.Text("log.hotkey", "Camera Tools: hotkey callback failed."));
-    }
-}
-
-CabbirdStatusV1 BindSingleHotkey(Context& c, CabbirdGenerationHandleV1& slot,
-                                 const char* idPrefix, std::uint32_t vk,
-                                 CabbirdHotkeyCallbackV1 cb) {
-    CabbirdGenerationHandleV1 next{};
-    if (vk != 0) {
-        const std::string id = std::string(idPrefix) + "." + std::to_string(vk);
-        CabbirdHotkeySpecV1 spec{sizeof(spec)};
-        spec.id = StringView(id);
-        spec.virtual_key = vk;
-        spec.flags = CABBIRD_HOTKEY_V1_ALLOW_EXTRA_MODIFIERS;
-        const auto status = c.input->register_hotkey(c.input->user, &spec, cb, &c, &next);
-        if (!Succeeded(status)) return status;
-    }
-    if (slot.id != 0) {
-        const auto status = c.input->release_hotkey(c.input->user, slot);
-        if (!Succeeded(status) && status.code != CABBIRD_STATUS_V1_NOT_FOUND) {
-            if (next.id != 0) static_cast<void>(c.input->release_hotkey(c.input->user, next));
-            return status;
-        }
-    }
-    slot = next;
-    return Ok();
-}
-
-std::string FormatVirtualKey(const Context& c, std::uint32_t key) {
-    if (key == 0) return c.text.Text("hotkey.none", "Unassigned");
-    const auto scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX);
-    const auto parameter = static_cast<LONG>(((scan & 0xFFU) << 16U) | ((scan & 0xFF00U) ? (1U << 24U) : 0U));
-    wchar_t name[64]{};
-    if (GetKeyNameTextW(parameter, name, static_cast<int>(std::size(name))) > 0) {
-        const int size = WideCharToMultiByte(CP_UTF8, 0, name, -1, nullptr, 0, nullptr, nullptr);
-        if (size > 1) {
-            std::string result(static_cast<std::size_t>(size), '\0');
-            WideCharToMultiByte(CP_UTF8, 0, name, -1, result.data(), size, nullptr, nullptr);
-            result.pop_back();
-            return result;
-        }
-    }
-    const std::string keyText = std::to_string(key);
-    const std::array<std::string_view, 1> args{keyText};
-    return c.text.Format("hotkey.key", "Key {0}", args);
+CabbirdStatusV1 BindFeatureHotkeys(Context& c,const CabbirdHostApiV1* host) {
+    using Hotkeys=cabbird::plugins::FeatureHotkeys;
+    auto camera=Hotkeys::Binding{c.settings.toggleKey,0,Hotkeys::Mode::Press};
+    auto teleport=Hotkeys::Binding{c.settings.teleportKey,0,Hotkeys::Mode::Press};
+    if (!Hotkeys::ValidBinding(camera,true)) camera={};
+    if (!Hotkeys::ValidBinding(teleport,false)) teleport={};
+    return c.hotkeys.Bind(host,c.text,{{
+        "fov", "settings.fov-enabled", "Override field of view",
+        [&c] {std::scoped_lock lock(c.settingsMutex);return c.settings.fovEnabled!=0;},
+        [&c](bool value,bool transient) {
+            std::scoped_lock lock(c.settingsMutex);
+            if (!transient) {c.settings.fovEnabled=value;SaveSettings(c);}
+            c.fov.store(value?c.settings.fov:0.0);
+        }, {}, {}
+    }, {
+        "free-camera", "hotkeys.free-camera", "Free camera",
+        [&c] {std::scoped_lock lock(c.settingsMutex);return c.settings.freeCamera!=0;},
+        [&c](bool value,bool transient) {
+            if (!transient) {std::scoped_lock lock(c.settingsMutex);c.settings.freeCamera=value;SaveSettings(c);}
+            c.freeCamera.store(value);
+        }, {}, camera
+    }, {
+        "teleport", "action.teleport", "Teleport to camera position", {}, {},
+        [&c] {if(c.developerMode.load())c.teleportRequested.store(true,std::memory_order_release);}, teleport
+    }});
 }
 
 FreeCameraInput SampleFreeCameraInput(const Context& c) noexcept {
@@ -1071,6 +1007,12 @@ void CABBIRD_CALL Update(void* raw, double deltaSeconds) noexcept {
         const bool devMode = HAS_UI_FIELD(c.ui, developer_mode_enabled) &&
                              c.ui->developer_mode_enabled(c.ui->user) != 0;
         c.developerMode.store(devMode, std::memory_order_relaxed);
+        {std::scoped_lock lock(c.settingsMutex);SyncAtomicSettings(c);}
+        static_cast<void>(c.hotkeys.Update());
+        const bool free=c.freeCamera.load();
+        if (!c.previousFreeCamera && free) c.allowMoveCancelPass.store(true);
+        else if (!free) c.allowMoveCancelPass.store(false);
+        c.previousFreeCamera=free;
 
         const auto player = ReadPlayer(c.player);
         const bool live = PlayerValid(player);
@@ -1145,7 +1087,9 @@ CabbirdStatusV1 CABBIRD_CALL GameCleanupRuntime(void* raw, const CabbirdIl2CppAp
 CabbirdStatusV1 CABBIRD_CALL Cleanup(void* raw) noexcept {
     auto& c = *static_cast<Context*>(raw);
     try {
+        if (!c.hotkeys.ReleaseHolds()) return Status(CABBIRD_STATUS_V1_FAILED);
         c.running.store(false, std::memory_order_release);
+        c.freeCamera.store(false);c.fov.store(0.0);
         static_cast<void>(ReleaseMotionHold(c));
         ReleaseAllHooks(c);
         if (c.il2cpp && c.il2cpp->with_runtime) {
@@ -1161,94 +1105,30 @@ CabbirdStatusV1 CABBIRD_CALL Cleanup(void* raw) noexcept {
 // Render-Domain UI
 // ============================================================================
 
-void PollHotkeyCapture(Context& c) {
-    if (c.captureTarget == CaptureTarget::None) return;
-    if (!(c.ui->frame_state(c.ui->user) & CABBIRD_UI_FRAME_V1_WINDOW_FOCUSED)) {
-        c.captureTarget = CaptureTarget::None;
-        return;
-    }
-    CabbirdInputSnapshotV1 snap{sizeof(snap)};
-    if (!Succeeded(c.input->snapshot(c.input->user, &snap))) return;
-
-    for (std::uint32_t vk = VK_BACK; vk <= 255U; ++vk) {
-        if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU ||
-            !KeyDown(snap, vk) || KeyDown(c.captureInput, vk)) {
-            continue;
-        }
-        const CaptureTarget target = c.captureTarget;
-        c.captureTarget = CaptureTarget::None;
-        if (vk == VK_ESCAPE) break;
-
-        const std::uint32_t nextKey = (vk == VK_BACK) ? 0U : vk;
-        if (target == CaptureTarget::ToggleKey) {
-            if (nextKey != 0 && nextKey == c.settings.teleportKey) {
-                static_cast<void>(BindSingleHotkey(c, c.teleportHotkey, "camera-tools.teleport", 0, OnTeleportHotkey));
-                c.settings.teleportKey = 0;
-            }
-            const bool needBind = (nextKey != c.settings.toggleKey) || (nextKey != 0 && c.toggleHotkey.id == 0);
-            c.hotkeyError = needBind && !Succeeded(BindSingleHotkey(c, c.toggleHotkey, "camera-tools.toggle", nextKey, OnToggleHotkey));
-            if (!c.hotkeyError) c.settings.toggleKey = nextKey;
-        } else if (target == CaptureTarget::TeleportKey) {
-            if (nextKey != 0 && nextKey == c.settings.toggleKey) {
-                static_cast<void>(BindSingleHotkey(c, c.toggleHotkey, "camera-tools.toggle", 0, OnToggleHotkey));
-                c.settings.toggleKey = 0;
-            }
-            const bool needBind = (nextKey != c.settings.teleportKey) || (nextKey != 0 && c.teleportHotkey.id == 0);
-            c.hotkeyError = needBind && !Succeeded(BindSingleHotkey(c, c.teleportHotkey, "camera-tools.teleport", nextKey, OnTeleportHotkey));
-            if (!c.hotkeyError) c.settings.teleportKey = nextKey;
-        }
-        break;
-    }
-    c.captureInput = snap;
-}
-
-void DrawHotkeyButton(Context& c, CaptureTarget target, std::string displayText, const char* widgetId) {
-    const bool capturingThis = (c.captureTarget == target);
-    std::string label = capturingThis
-                            ? c.text.Text("hotkey.capture", "Press a key...")
-                            : std::move(displayText);
-    label += "###";
-    label += widgetId;
-    if (c.ui->button(c.ui->user, StringView(label), 0.f, 0.f)) {
-        if (capturingThis) {
-            c.captureTarget = CaptureTarget::None;
-        } else if (Succeeded(c.input->snapshot(c.input->user, &c.captureInput))) {
-            c.captureTarget = target;
-            c.hotkeyError = false;
-        }
-    }
-}
-
 void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
     auto& c = *static_cast<Context*>(raw);
     try {
         std::scoped_lock lock(c.settingsMutex);
         CabbirdWindowStateV1 winState{sizeof(winState)};
         if (!Succeeded(c.windows->state(c.windows->user, c.window, &winState)) || !winState.open) {
-            c.captureTarget = CaptureTarget::None;
+            c.hotkeys.CancelCapture();
             return;
         }
         std::int32_t visible = 0;
-        if (!Succeeded(c.windows->begin(c.windows->user, c.window, 0, &visible))) return;
+        if (!Succeeded(c.windows->begin(c.windows->user, c.window, 0, &visible))) {c.hotkeys.CancelCapture();return;}
         struct WindowGuard {
             Context& ctx;
             ~WindowGuard() { static_cast<void>(ctx.windows->end(ctx.windows->user, ctx.window)); }
         } guard{c};
         if (!visible) {
-            c.captureTarget = CaptureTarget::None;
+            c.hotkeys.CancelCapture();
             return;
         }
 
-        PollHotkeyCapture(c);
-
-        double liveFov = 0.0;
-        bool hasLiveFov = false;
         bool hasCamPos = false;
         bool playerLive = false;
         {
             std::scoped_lock stateLock(c.stateMutex);
-            liveFov = c.observedGameFov;
-            hasLiveFov = c.hasObservedGameFov;
             hasCamPos = c.hasLastCameraPos;
             playerLive = c.playerLive;
         }
@@ -1279,23 +1159,26 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
                 c.settings.distance = 0.0;
             }
 
-            // FOV row (0 = game default, displaying live observed game FOV).
+            // Disabling the override retains the chosen FOV.
             ui->table_next_row(ui->user);
             ui->table_next_column(ui->user);
             if (HAS_UI_FIELD(ui, set_next_item_width)) ui->set_next_item_width(ui->user, 150.f);
-            double fovDisplay = (c.settings.fov > 0.0) ? c.settings.fov : (hasLiveFov ? liveFov : 0.0);
+            ui->checkbox(ui->user,StringView(c.text.Text("settings.fov-enabled","Override field of view")),&c.settings.fovEnabled);
+            double fovDisplay = c.settings.fov;
             const std::string fovLabel = c.text.Label("settings.fov", "Field of view", "ct.fov");
             if (ui->input_double(ui->user, StringView(fovLabel), &fovDisplay, 1.0, 5.0)) {
-                c.settings.fov = NormalizeFovSetting(fovDisplay);
+                const double normalized=NormalizeFovSetting(fovDisplay);
+                c.settings.fovEnabled=normalized>0.0;
+                if(normalized>0.0)c.settings.fov=normalized;
             }
             ui->table_next_column(ui->user);
             const std::string resetFovLabel = c.text.Label("action.reset_fov", "Restore game default", "ct.reset-fov");
             if (HAS_UI_FIELD(ui, button_enabled)) {
-                if (ui->button_enabled(ui->user, StringView(resetFovLabel), 0.f, 0.f, c.settings.fov > 0.0 ? 1 : 0)) {
-                    c.settings.fov = 0.0;
+                if (ui->button_enabled(ui->user, StringView(resetFovLabel), 0.f, 0.f, c.settings.fovEnabled ? 1 : 0)) {
+                    c.settings.fovEnabled = 0;
                 }
             } else if (ui->button(ui->user, StringView(resetFovLabel), 0.f, 0.f)) {
-                c.settings.fov = 0.0;
+                c.settings.fovEnabled = 0;
             }
 
             ui->end_table(ui->user);
@@ -1305,15 +1188,6 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
         ui->separator(ui->user);
         ui->text(ui->user, StringView(c.text.Text("section.free_camera", "Free camera")));
         ui->checkbox(ui->user, StringView(c.text.Text("settings.free_camera", "Enabled")), &c.settings.freeCamera);
-        if (HAS_UI_FIELD(ui, same_line)) ui->same_line(ui->user, 0.f, 12.f);
-        {
-            const std::string keyName = FormatVirtualKey(c, c.settings.toggleKey);
-            const std::array<std::string_view, 1> args{keyName};
-            DrawHotkeyButton(c, CaptureTarget::ToggleKey,
-                             c.text.Format("hotkey.toggle", "Activation key: {0}", args),
-                             "camera-tools.toggle-key");
-        }
-
         ui->checkbox(ui->user, StringView(c.text.Text("settings.lod_follow", "Scene loads around free camera")),
                      &c.settings.lodFollow);
 
@@ -1334,13 +1208,6 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
             ui->text(ui->user, StringView(hint));
         }
 
-        if (c.captureTarget != CaptureTarget::None) {
-            ui->text(ui->user, StringView(c.text.Text("hotkey.hint", "Backspace clears; Esc cancels.")));
-        }
-        if (c.hotkeyError) {
-            ui->text(ui->user, StringView(c.text.Text("hotkey.error", "Could not bind the hotkey. It may already be in use.")));
-        }
-
         // Developer-only teleport section.
         const bool devMode = HAS_UI_FIELD(ui, developer_mode_enabled) && ui->developer_mode_enabled(ui->user) != 0;
         c.developerMode.store(devMode, std::memory_order_relaxed);
@@ -1357,20 +1224,15 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
             } else if (canTeleport && ui->button(ui->user, StringView(tpLabel), 0.f, 0.f)) {
                 c.teleportRequested.store(true, std::memory_order_release);
             }
-            if (HAS_UI_FIELD(ui, same_line)) ui->same_line(ui->user, 0.f, 8.f);
-            {
-                const std::string keyName = FormatVirtualKey(c, c.settings.teleportKey);
-                const std::array<std::string_view, 1> args{keyName};
-                DrawHotkeyButton(c, CaptureTarget::TeleportKey,
-                                 c.text.Format("hotkey.teleport", "Teleport key: {0}", args),
-                                 "camera-tools.teleport-key");
-            }
+
         }
 
+        c.hotkeys.Draw(ui);
         if (c.settings != before && SettingsValid(c.settings)) {
             SaveSettings(c);
         }
     } catch (...) {
+        c.hotkeys.CancelCapture();
         LogOnceText(c, 1U << 5, c.text.Text("log.draw", "Camera Tools: UI draw callback failed."));
     }
 }
@@ -1409,7 +1271,7 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** result) n
             !c->ui->button || !c->ui->text || !c->ui->separator || !c->ui->frame_state ||
             !c->windows || !c->windows->register_window || !c->windows->release_window ||
             !c->windows->state || !c->windows->begin || !c->windows->end ||
-            !c->input || !c->input->snapshot || !c->input->register_hotkey || !c->input->release_hotkey ||
+            !c->input || !c->input->snapshot ||
             !c->il2cpp || !c->il2cpp->with_runtime ||
             !c->metadata || !c->metadata->resolve_method || !c->metadata->resolve_instance_field ||
             !c->lifecycle || !c->lifecycle->register_stop_cleanup || !c->lifecycle->unregister_stop_cleanup) {
@@ -1423,6 +1285,8 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** result) n
                 Settings loaded;
                 loaded.distance    = saved->value("distance", 0.0);
                 loaded.fov         = saved->value("fov", 0.0);
+                loaded.fovEnabled  = saved->value("fovEnabled",loaded.fov>0.0?1:0);
+                if(loaded.fov==0.0)loaded.fov=80.0;
                 loaded.freeCamera  = saved->value("freeCamera", 0);
                 loaded.lodFollow   = saved->value("lodFollow", 1);
                 loaded.speed       = saved->value("speed", kDefaultSpeed);
@@ -1440,6 +1304,8 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** result) n
                         "Camera Tools: saved settings are invalid; defaults retained."));
         }
         SyncAtomicSettings(*c);
+        const auto hotkeys=BindFeatureHotkeys(*c,host);
+        if(!Succeeded(hotkeys))return hotkeys;
 
         const auto cleanupStatus =
             c->lifecycle->register_stop_cleanup(c->lifecycle->user, Cleanup, c.get(), &c->cleanup);
@@ -1467,15 +1333,6 @@ CabbirdStatusV1 CABBIRD_CALL Start(void* raw) noexcept {
         const auto status = c.windows->register_window(c.windows->user, &spec, &c.window);
         if (!Succeeded(status)) return status;
 
-        {
-            std::scoped_lock lock(c.settingsMutex);
-            const bool toggleOk = Succeeded(BindSingleHotkey(
-                c, c.toggleHotkey, "camera-tools.toggle", c.settings.toggleKey, OnToggleHotkey));
-            const bool tpOk = Succeeded(BindSingleHotkey(
-                c, c.teleportHotkey, "camera-tools.teleport", c.settings.teleportKey, OnTeleportHotkey));
-            c.hotkeyError = !(toggleOk && tpOk);
-        }
-
         g_activeContext.store(&c, std::memory_order_release);
         c.running.store(true, std::memory_order_release);
         return Ok();
@@ -1493,15 +1350,9 @@ CabbirdStatusV1 CABBIRD_CALL Stop(void* raw, std::uint32_t) noexcept {
         Context* expected = &c;
         g_activeContext.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
 
-        {
-            std::scoped_lock lock(c.settingsMutex);
-            c.captureTarget = CaptureTarget::None;
-            const auto st1 = BindSingleHotkey(c, c.toggleHotkey, "camera-tools.toggle", 0, OnToggleHotkey);
-            const auto st2 = BindSingleHotkey(c, c.teleportHotkey, "camera-tools.teleport", 0, OnTeleportHotkey);
-            released = released && Succeeded(st1) && Succeeded(st2);
-        }
-
-        const bool saved = c.config.Stop();
+        const bool hotkeys_saved=c.hotkeys.Stop();
+        const bool settings_saved=c.config.Stop();
+        const bool saved=hotkeys_saved && settings_saved;
 
         if (c.window.id != 0) {
             const auto st = c.windows->release_window(c.windows->user, c.window);

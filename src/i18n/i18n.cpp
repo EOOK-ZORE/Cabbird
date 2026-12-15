@@ -248,6 +248,7 @@ LanguagePreferenceParseResult ParseLanguagePreference(std::string_view value) no
     if (value == "auto") return {LanguagePreference::Auto, true};
     if (value == "en-US") return {LanguagePreference::EnUs, true};
     if (value == "zh-CN") return {LanguagePreference::ZhCn, true};
+    if (value == "zh-TW") return {LanguagePreference::ZhTw, true};
     return {LanguagePreference::EnUs, false};
 }
 
@@ -255,6 +256,15 @@ Locale ResolveLocale(
     LanguagePreference preference, std::string_view windows_locale_name) noexcept {
     if (preference == LanguagePreference::EnUs) return Locale::EnUs;
     if (preference == LanguagePreference::ZhCn) return Locale::ZhCn;
+    if (preference == LanguagePreference::ZhTw) return Locale::ZhTw;
+
+    if ((windows_locale_name.size() == 5 &&
+            (StartsWithAsciiInsensitive(windows_locale_name, "zh-TW") ||
+             StartsWithAsciiInsensitive(windows_locale_name, "zh-HK") ||
+             StartsWithAsciiInsensitive(windows_locale_name, "zh-MO"))) ||
+        StartsWithAsciiInsensitive(windows_locale_name, "zh-Hant")) {
+        return Locale::ZhTw;
+    }
 
     if ((windows_locale_name.size() == 5 &&
             (StartsWithAsciiInsensitive(windows_locale_name, "zh-CN") ||
@@ -291,6 +301,7 @@ UserLocaleResolution ResolveUserLocale(LanguagePreference preference) noexcept {
 std::string_view LocaleName(Locale locale) noexcept {
     switch (locale) {
     case Locale::ZhCn: return "zh-CN";
+    case Locale::ZhTw: return "zh-TW";
     case Locale::EnUs: return "en-US";
     }
     return "en-US";
@@ -300,6 +311,7 @@ std::string_view LanguagePreferenceName(LanguagePreference preference) noexcept 
     switch (preference) {
     case LanguagePreference::Auto: return "auto";
     case LanguagePreference::ZhCn: return "zh-CN";
+    case LanguagePreference::ZhTw: return "zh-TW";
     case LanguagePreference::EnUs: return "en-US";
     }
     return "en-US";

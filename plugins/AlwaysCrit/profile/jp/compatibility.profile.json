@@ -3,7 +3,7 @@
   "game": "ap",
   "module": "GameAssembly.dll",
   "section": "il2cpp",
-  "contract": "cabbird.always-crit.v1",
+  "contract": "uiharu.always-crit.v1",
   "layout": {
     "criticalRandom": 724,
     "attackerEntity": 72,

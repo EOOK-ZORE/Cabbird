@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "window.title": "自動購買",
+    "plugin.description": "從家園與尤尼商店購買已勾選的商品",
+    "action.start": "開始",
+    "action.stop": "停止",
+    "action.scan": "掃描",
+    "run.counters": "已購買 {0}  待購買 {1}  跳過 {2}",
+    "tab.home": "家園",
+    "tab.uni": "尤尼商店",
+    "settings.buy_on_login": "上線後自動購買",
+    "settings.keep": "保留至少",
+    "settings.balance": "{0}，剩餘 {1}",
+    "settings.balance_only": "剩餘 {0}"
+  }
+}

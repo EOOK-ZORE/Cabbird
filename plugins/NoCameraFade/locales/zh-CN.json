@@ -2,9 +2,22 @@
   "schemaVersion": 1,
   "locale": "zh-CN",
   "messages": {
+    "hotkeys.unavailable": "请选择其他快捷键",
     "plugin.description": "视角切换时不再虚化角色模型：把相机距离与角度阈值归零，镜头贴近或掠过角色时保持可见",
     "window.title": "反虚化",
     "toggle.enabled": "反虚化",
-    "status.label": "状态"
+    "hotkeys.title": "快捷键",
+    "hotkeys.listening": "按下按键",
+    "hotkeys.clear": "清除",
+    "hotkeys.control": "Ctrl",
+    "hotkeys.shift": "Shift",
+    "hotkeys.alt": "Alt",
+    "hotkeys.super": "Win",
+    "hotkeys.hold": "按住",
+    "hotkeys.unbound": "未绑定",
+    "hotkeys.key-code": "按键 {0}",
+    "hotkeys.mouse": "鼠标 {0}",
+    "log.save": "防止淡出设置无法排队保存",
+    "log.runtime": "防止淡出无法应用或恢复相机阈值"
   }
 }

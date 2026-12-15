@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 2,
+  "id": "carolbicsi.map-markers",
+  "name": "Map Markers",
+  "author": "Cabbird",
+  "license": "AGPL-3.0-only",
+  "version": "1.4.1",
+  "description": "Shows the markers of the big map, sorted by kind, with a teleport action for each one. It reads the map's own node lists, and it reads the kibo eggs of the world as well, so the eggs can be picked up one after another.",
+  "entry": "plugin.dll",
+  "api": {
+    "major": 1,
+    "minMinor": 0,
+    "maxMinor": 0
+  },
+  "games": [
+    "ap"
+  ],
+  "builds": [
+    "ap-*"
+  ],
+  "loadPhase": "game-ready",
+  "services": [
+    {
+      "id": "cabbird.core",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.ui",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.window",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.config",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.localization",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.unity.il2cpp",
+      "minVersion": 2
+    },
+    {
+      "id": "cabbird.unity.player",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.unity.player-teleport",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.game-lifecycle",
+      "minVersion": 1
+    }
+  ],
+  "capabilities": [
+    "ui",
+    "ui-window",
+    "configuration",
+    "memory-read",
+    "unity-il2cpp",
+    "unity-player-snapshot",
+    "unity-player-teleport"
+  ]
+}

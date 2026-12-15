@@ -31,7 +31,7 @@
     },
     {
       "id": "cabbird.unity.il2cpp",
-      "minVersion": 1
+      "minVersion": 2
     },
     {
       "id": "cabbird.unity.metadata",
@@ -56,6 +56,18 @@
     {
       "id": "cabbird.localization",
       "minVersion": 1
+    },
+    {
+      "id": "cabbird.game-lifecycle",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.ipc",
+      "minVersion": 1
     }
   ],
   "capabilities": [
@@ -66,9 +78,18 @@
     "unity-player-snapshot",
     "interop-hook",
     "configuration",
-    "scheduler"
+    "scheduler",
+    "input",
+    "ipc"
   ],
   "id": "cabbird.auto-loot",
   "name": "Auto Loot",
-  "description": "Automatically triggers loaded whitelisted interactions within 200 meters through native interaction events."
+  "description": "Automatically triggers loaded whitelisted interactions within 200 meters through native interaction events.",
+  "dependencies": [
+    {
+      "id": "cabbird.exploration-tools",
+      "version": ">=1.0.0",
+      "optional": true
+    }
+  ]
 }

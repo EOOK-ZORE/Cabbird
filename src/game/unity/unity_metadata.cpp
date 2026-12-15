@@ -94,6 +94,13 @@ bool ExecutableInModule(std::uintptr_t address, const MODULEINFO& module) noexce
 
 CabbirdStatusV1 ResolveUnityMetadataMethod(
     const CabbirdUnityMethodRequestV1* request, CabbirdUnityMethodResultV1* result) {
+    return ResolveUnityMetadataMethodHandle(request, result, nullptr);
+}
+
+CabbirdStatusV1 ResolveUnityMetadataMethodHandle(
+    const CabbirdUnityMethodRequestV1* request, CabbirdUnityMethodResultV1* result,
+    const il2cpp::MethodInfo** selected_method) {
+    if (selected_method) *selected_method = nullptr;
     if (request == nullptr || result == nullptr || request->struct_size < sizeof(*request) ||
         result->struct_size < sizeof(*result) || !ValidText(request->module_name) ||
         !ValidText(request->type_name) || !ValidText(request->method_name) ||
@@ -165,6 +172,7 @@ CabbirdStatusV1 ResolveUnityMetadataMethod(
     if (!mem::ReadMemoryInto(reinterpret_cast<std::uintptr_t>(selected), &address, sizeof(address)) ||
         !ExecutableInModule(address, module))
         return Status(CABBIRD_STATUS_V1_UNAVAILABLE, "method native entry is not executable inside its declared module");
+    if (selected_method) *selected_method = selected;
     result->address = address;
     result->rva = address - reinterpret_cast<std::uintptr_t>(module.lpBaseOfDll);
     return Status(CABBIRD_STATUS_V1_OK);

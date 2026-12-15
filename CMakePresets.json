@@ -35,27 +35,42 @@
     {
       "name": "windows-debug",
       "configurePreset": "windows-vs2022",
-      "configuration": "Debug"
+      "configuration": "Debug",
+      "nativeToolOptions": [
+        "/m"
+      ]
     },
     {
       "name": "windows-relwithdebinfo",
       "configurePreset": "windows-vs2022",
-      "configuration": "RelWithDebInfo"
+      "configuration": "RelWithDebInfo",
+      "nativeToolOptions": [
+        "/m"
+      ]
     },
     {
       "name": "windows-vs2026-debug",
       "configurePreset": "windows-vs2026",
-      "configuration": "Debug"
+      "configuration": "Debug",
+      "nativeToolOptions": [
+        "/m"
+      ]
     },
     {
       "name": "windows-vs2026-relwithdebinfo",
       "configurePreset": "windows-vs2026",
-      "configuration": "RelWithDebInfo"
+      "configuration": "RelWithDebInfo",
+      "nativeToolOptions": [
+        "/m"
+      ]
     },
     {
       "name": "windows-asan",
       "configurePreset": "windows-asan",
-      "configuration": "RelWithDebInfo"
+      "configuration": "RelWithDebInfo",
+      "nativeToolOptions": [
+        "/m"
+      ]
     }
   ]
 }

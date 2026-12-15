@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "options.hpp"
 
 #include <Windows.h>
@@ -64,7 +65,7 @@ Options LoadOptions(const std::wstring& dll_dir) {
     Options options;
     options.dll_dir = dll_dir;
 
-    const std::wstring ini = Join(dll_dir, L"cabbird_overlay.ini");
+    const std::wstring ini = Join(dll_dir, CABBIRD_TEXT(L"cabbird_overlay.ini").c_str());
     const DWORD attrs = GetFileAttributesW(ini.c_str());
     const bool ini_exists = attrs != INVALID_FILE_ATTRIBUTES;
 

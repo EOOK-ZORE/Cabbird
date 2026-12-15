@@ -12,10 +12,13 @@ namespace collectibles {
 // owns the objects. No IL2CPP API or borrowed response survives that callback.
 class RewardReceipt final {
 public:
-    bool Bind(const cabbird::sdk::Host& host, const cabbird::sdk::Profile& profile, const CabbirdCoreServiceV1* core) {
+    bool Bind(const cabbird::sdk::Host& host, const cabbird::sdk::Profile& profile, const CabbirdCoreServiceV1* core, std::string& failure) {
         core_ = core;
         const auto hooks = host.Query<CabbirdHookServiceV1>(CABBIRD_HOOK_SERVICE_V1_ID);
-        if (!hooks || hooks->struct_size < sizeof(*hooks.get()) || !hooks->create || !hooks->release || !hooks->begin_callback || !hooks->end_callback) return false;
+        if (!hooks || hooks->struct_size < sizeof(*hooks.get()) || !hooks->create || !hooks->release || !hooks->begin_callback || !hooks->end_callback) {
+            failure = "cabbird.hook service unavailable";
+            return false;
+        }
         hooks_ = hooks.get();
         const char* names[]{"receiptResponseList","receiptListItems","receiptListSize","receiptEntryObject","receiptEntryRewards","receiptObjectId","receiptObjectComplete","receiptRewardsList","receiptItemAmount","receiptNullableValue","receiptNullableBoolValue","receiptArrayData","receiptNullableHas"};
         for (std::size_t i{};i<std::size(names);++i) offsets_[i]=profile.Value(names[i],4096);
@@ -23,15 +26,22 @@ public:
         nullableBoolSize_=profile.Value("receiptNullableBoolSize",sizeof(NullableBoolStorage));
         if(nullableIntSize_<sizeof(std::uint32_t)||nullableBoolSize_==0||
             offsets_[9]>nullableIntSize_-sizeof(std::uint32_t)||offsets_[10]>=nullableBoolSize_||
-            offsets_[12]>=nullableBoolSize_||offsets_[12]>=nullableIntSize_)return false;
+            offsets_[12]>=nullableBoolSize_||offsets_[12]>=nullableIntSize_){
+            failure = "receipt layout invalid";
+            return false;
+        }
         // These native bodies independently witness the nested protobuf and
         // collection layouts, which the public class-name resolver cannot find.
         for(const char* name:{"receiptResponse","receiptObjectIdGetter","receiptObjectCompleteGetter","receiptEntryObjectGetter","receiptEntryRewardsGetter","receiptRewardsGetter","receiptAmountGetter","receiptCollectionWitness"}) {
             std::uintptr_t address{};
-            if(!ValidateProof(profile,name,address))return false;
+            if(!ValidateProof(profile,name,address)){
+                failure = std::string(name) + " proof invalid";
+                return false;
+            }
             if(std::string_view(name)=="receiptResponse")entry_=address;
         }
-        return entry_!=0;
+        if(!entry_){failure = "receiptResponse entry missing";return false;}
+        return true;
     }
     template<class Runtime> bool Validate(const Runtime& runtime, const CabbirdUnityMetadataServiceV1* metadata) const {
         struct FieldShape {const char* klass;const char* name;std::uint32_t storage;std::size_t slot;};
@@ -104,19 +114,21 @@ private:
         const auto parts=main.candidate->values.find("proofParts");
         if(span==main.candidate->values.end()||parts==main.candidate->values.end()||
             span->second>4096||span->second<main.candidate->entry.size()||parts->second==0||parts->second>64)return false;
-        std::size_t covered=main.candidate->entry.size();
+        // A profile may sample disjoint windows; each later sample must extend the checked range.
+        std::size_t lastEnd=main.candidate->entry.size();
+        std::size_t previousOffset{};
         for(std::uint32_t index=1;index<parts->second;++index) {
             const auto part=cabbird::sdk::ResolveProfileSymbolRva(core_,profile,std::string(name)+".part"+std::to_string(index));
             if(!part||!part.candidate||part.candidate->entry.empty()||part.candidate->entry.size()>64)return false;
             const auto offset=part.candidate->values.find("proofOffset");
-            if(offset==part.candidate->values.end()||offset->second>=covered||offset->second>span->second||
+            if(offset==part.candidate->values.end()||offset->second<=previousOffset||offset->second>span->second||
                 part.candidate->entry.size()>span->second-offset->second||
                 part.address!=main.address+offset->second)return false;
             const auto end=offset->second+part.candidate->entry.size();
-            if(end<=covered)return false;
-            covered=end;
+            if(end<=lastEnd)return false;
+            previousOffset=offset->second;
+            lastEnd=end;
         }
-        if(covered!=span->second)return false;
         address=main.address;
         return true;
     }

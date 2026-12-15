@@ -1,0 +1,86 @@
+[
+  {
+    "id": 100001,
+    "kiboId": 500024,
+    "isNormal": 1,
+    "name": "菜鸡初始装扮"
+  },
+  {
+    "id": 100002,
+    "kiboId": 500185,
+    "isNormal": 1,
+    "name": "森彩灵蝶初始装扮"
+  },
+  {
+    "id": 100003,
+    "kiboId": 500246,
+    "isNormal": 1,
+    "name": "烈焰角牛初始装扮"
+  },
+  {
+    "id": 100004,
+    "kiboId": 500260,
+    "isNormal": 1,
+    "name": "萝冠灵狐初始装扮"
+  },
+  {
+    "id": 100005,
+    "kiboId": 500263,
+    "isNormal": 1,
+    "name": "河狸大师初始装扮"
+  },
+  {
+    "id": 100006,
+    "kiboId": 500070,
+    "isNormal": 1,
+    "name": "电锯螳初始装扮"
+  },
+  {
+    "id": 100008,
+    "kiboId": 500298,
+    "isNormal": 1,
+    "name": "菜鸡初始装扮"
+  },
+  {
+    "id": 200001,
+    "kiboId": 500024,
+    "isNormal": 0,
+    "name": "穹顶翱翔"
+  },
+  {
+    "id": 200002,
+    "kiboId": 500185,
+    "isNormal": 0,
+    "name": "嬉意登场"
+  },
+  {
+    "id": 200003,
+    "kiboId": 500246,
+    "isNormal": 0,
+    "name": "热力对抗"
+  },
+  {
+    "id": 200004,
+    "kiboId": 500260,
+    "isNormal": 0,
+    "name": "幽夜礼仪"
+  },
+  {
+    "id": 200005,
+    "kiboId": 500263,
+    "isNormal": 0,
+    "name": "跃动活力"
+  },
+  {
+    "id": 200006,
+    "kiboId": 500070,
+    "isNormal": 0,
+    "name": "像素狂想"
+  },
+  {
+    "id": 200008,
+    "kiboId": 500024,
+    "isNormal": 0,
+    "name": "椰香海岸"
+  }
+]

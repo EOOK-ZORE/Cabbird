@@ -1,5 +1,8 @@
 #include "cabbird/launcher/release_update.hpp"
 
+#include "cabbird/obfuscated_literal.hpp"
+#include "cabbird/process_identity.hpp"
+
 #include "cabbird/artifact_crypto.hpp"
 #include "cabbird/semver.hpp"
 
@@ -17,12 +20,20 @@ using Json = nlohmann::json;
 
 // Leftover images of this executable. The name carries what produced them so a directory that
 // happens to hold another file called CabbirdLauncher.exe.old-* is never touched by mistake.
-constexpr std::wstring_view kReplacedImagePrefix{L"CabbirdLauncher.exe.old-"};
+std::wstring ReplacedImagePrefix() {
+    const std::wstring filename = ProcessImagePath().filename().wstring();
+    return (filename.empty() ? std::wstring(kLauncherExecutableName) : filename) + L".old-";
+}
 
 const std::filesystem::path kImageName{std::wstring(kLauncherExecutableName)};
 // The core beside the launcher. A package without it is not a launcher package, and publishing one
 // would replace a working launcher with a tree that cannot start a runtime.
-const std::filesystem::path kCorePath = std::filesystem::path(L"Cabbird") / L"Cabbird.Core.dll";
+const std::filesystem::path kRuntimeDirName{CABBIRD_TEXT(L"Cabbird")};
+const std::filesystem::path kCorePath =
+    kRuntimeDirName / CABBIRD_TEXT(L"Cabbird.Core.dll");
+const std::filesystem::path kRuntimeIniName{CABBIRD_TEXT(L"cabbird.ini")};
+const std::filesystem::path kPlatformLogName{CABBIRD_TEXT(L"cabbird-platform.log")};
+const std::filesystem::path kLauncherConfigName{CABBIRD_TEXT(L"CabbirdLauncher.json")};
 
 // A package is extracted data, but a link inside it is still a link: following one would let the
 // archive write outside the installation. The same test the proxy installer applies to its own
@@ -37,6 +48,28 @@ bool IsSha256(std::string_view value) noexcept {
     return value.size() == 64 && std::all_of(value.begin(), value.end(), [](const char c) {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     });
+}
+
+std::string FindReleaseShareUrl(std::string_view notes, std::string_view prefix,
+    std::string_view fallback) {
+    constexpr std::string_view share_id_characters{
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"};
+    constexpr std::string_view query_characters{
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~%?=&+#/"};
+    for (std::size_t start = notes.find(prefix); start != std::string_view::npos;
+         start = notes.find(prefix, start + prefix.size())) {
+        const std::size_t id_start = start + prefix.size();
+        std::size_t end = notes.find_first_not_of(share_id_characters, id_start);
+        if (end == std::string_view::npos) end = notes.size();
+        if (end == id_start) continue;
+        // Markdown delimiters and the punctuation surrounding pasted share text are not URL data.
+        if (end < notes.size() && notes[end] == '?') {
+            end = notes.find_first_not_of(query_characters, end + 1);
+            if (end == std::string_view::npos) end = notes.size();
+        }
+        return std::string(notes.substr(start, end - start));
+    }
+    return std::string(fallback);
 }
 
 // SemVer tags contain only URL-safe characters except '+', which GitHub may percent-encode.
@@ -69,22 +102,26 @@ bool IsRegularFile(const std::filesystem::path& path) noexcept {
 // them, and the runtime subtree keeps the same list the proxy installer does: its ini, repository
 // configuration and the state, log and crash directories belong to the user.
 bool PreservesInstalledRuntimeFile(const std::filesystem::path& relative) noexcept {
-    if (relative == L"cabbird.ini" || relative == L"repository.json" ||
-        relative == L"plugin-repositories.json" ||
-        relative == L"cabbird-platform.log") {
-        return true;
+    try {
+        if (relative == kRuntimeIniName || relative == L"repository.json" ||
+            relative == L"plugin-repositories.json" ||
+            relative == kPlatformLogName) {
+            return true;
+        }
+        const auto first = relative.begin();
+        return first != relative.end() &&
+            (*first == L"config" || *first == L"state" || *first == L"logs" ||
+             *first == L"crashes" || *first == L"plugin-state" ||
+             relative.generic_wstring().starts_with(L"assets/theme/"));
+    } catch (...) {
+        return false;
     }
-    const auto first = relative.begin();
-    return first != relative.end() &&
-        (*first == L"config" || *first == L"state" || *first == L"logs" ||
-         *first == L"crashes" || *first == L"plugin-state" ||
-         relative.generic_wstring().starts_with(L"assets/theme/"));
 }
 
 bool PreservesUserFile(const std::filesystem::path& relative) {
-    if (relative == L"CabbirdLauncher.json") return true;
+    if (relative == kLauncherConfigName) return true;
     auto component = relative.begin();
-    if (component == relative.end() || *component != L"Cabbird") return false;
+    if (component == relative.end() || *component != kRuntimeDirName) return false;
     std::filesystem::path inner;
     for (++component; component != relative.end(); ++component) inner /= *component;
     return !inner.empty() && PreservesInstalledRuntimeFile(inner);
@@ -110,6 +147,11 @@ std::optional<ReleaseInfo> ParseLatestRelease(std::string_view body) {
             : std::string(kReleasePageUrl);
         const auto notes = document.find("body");
         if (notes != document.end() && notes->is_string()) release.notes = notes->get<std::string>();
+        // Only HTTPS share addresses on the providers' own hosts become ShellExecute targets.
+        release.quark_url = FindReleaseShareUrl(
+            release.notes, "https://pan.quark.cn/s/", kReleaseQuarkUrl);
+        release.baidu_url = FindReleaseShareUrl(
+            release.notes, "https://pan.baidu.com/s/", kReleaseBaiduUrl);
         const auto assets = document.find("assets");
         if (assets != document.end() && assets->is_array()) {
             for (const auto& entry : *assets) {
@@ -308,7 +350,7 @@ PublishResult PublishStagedRelease(
     // launcher steps aside and the new one takes its name; the caller starts it, and this process
     // exits holding the renamed image, which the next launch removes.
     const auto installed_image = install_root / kImageName;
-    const auto replaced_image = install_root / (std::wstring(kReplacedImagePrefix) +
+    const auto replaced_image = install_root / (ReplacedImagePrefix() +
         std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
     if (MoveFileExW(installed_image.c_str(), replaced_image.c_str(), MOVEFILE_WRITE_THROUGH) ==
         FALSE) {
@@ -328,17 +370,22 @@ PublishResult PublishStagedRelease(
 }
 
 void RemoveUpdateLeftovers(const std::filesystem::path& install_root) noexcept {
-    std::error_code error;
-    if (install_root.empty() || !std::filesystem::is_directory(install_root, error) || error) {
-        return;
-    }
-    for (std::filesystem::directory_iterator iterator(install_root, error), end;
-         iterator != end && !error; iterator.increment(error)) {
-        std::error_code entry_error;
-        if (!iterator->is_regular_file(entry_error) || entry_error) continue;
-        if (!iterator->path().filename().wstring().starts_with(kReplacedImagePrefix)) continue;
-        std::error_code remove_error;
-        std::filesystem::remove(iterator->path(), remove_error);
+    try {
+        std::error_code error;
+        if (install_root.empty() || !std::filesystem::is_directory(install_root, error) || error) {
+            return;
+        }
+        const std::wstring prefix = ReplacedImagePrefix();
+        if (prefix.empty()) return;
+        for (std::filesystem::directory_iterator iterator(install_root, error), end;
+             iterator != end && !error; iterator.increment(error)) {
+            std::error_code entry_error;
+            if (!iterator->is_regular_file(entry_error) || entry_error) continue;
+            if (!iterator->path().filename().wstring().starts_with(prefix)) continue;
+            std::error_code remove_error;
+            std::filesystem::remove(iterator->path(), remove_error);
+        }
+    } catch (...) {
     }
 }
 

@@ -1,0 +1,20 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+
+namespace cabbird::detail {
+
+inline constexpr std::array<std::uint8_t, @CABBIRD_NOTICE_EN_US_SIZE@> kEmbeddedBlobA{
+    @CABBIRD_NOTICE_EN_US_BYTES@
+};
+
+inline constexpr std::array<std::uint8_t, @CABBIRD_NOTICE_ZH_CN_SIZE@> kEmbeddedBlobB{
+    @CABBIRD_NOTICE_ZH_CN_BYTES@
+};
+
+inline constexpr std::array<std::uint8_t, @CABBIRD_NOTICE_ZH_TW_SIZE@> kEmbeddedBlobC{
+    @CABBIRD_NOTICE_ZH_TW_BYTES@
+};
+
+}  // namespace cabbird::detail

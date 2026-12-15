@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/runtime_dispatchers.hpp"
 #include "cabbird/thread_local_value.hpp"
 
@@ -55,7 +56,7 @@ std::chrono::steady_clock::time_point DeadlineAfter(
         : now + bounded;
 }
 
-constexpr std::string_view kInvocationOwner = "cabbird.service-affinity";
+const std::string kInvocationOwner = CABBIRD_TEXT("cabbird.service-affinity");
 
 class InvocationTracker final {
 public:

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/config.hpp"
 #include "cabbird/platform_host.hpp"
 #include "cabbird/platform_ui_input_policy.hpp"
@@ -10,6 +11,7 @@
 #include "cabbird/plugin_manager.hpp"
 #include "cabbird/host_ui_service.hpp"
 #include "cabbird/unitymem_compat.hpp"
+#include "embedded_d3d11_interop.hpp"
 
 #include <Windows.h>
 #include <d3d11.h>
@@ -148,10 +150,13 @@ struct EmbeddedInputMailbox {
     cabbird::PlatformMenuHotkey menu_hotkey;
     cabbird::PlatformMenuHotkey hide_all_hotkey;
     cabbird::InputFrameState frame;
+    std::array<bool, cabbird::kInputKeyCount> pressed_since_drain{};
+    std::array<bool, 5> mouse_pressed_since_drain{};
     float last_published_mouse_x{};
     float last_published_mouse_y{};
     std::int64_t pending_wheel_delta{};
     bool mouse_position_published{};
+    std::atomic_bool last_foreground_focused{false};
     bool reset_pending{};
     cabbird::InputResetReason reset_reason{cabbird::InputResetReason::None};
 };
@@ -231,6 +236,10 @@ struct EmbeddedState {
     std::shared_ptr<std::mutex> plugin_mutex{std::make_shared<std::mutex>()};
     std::mutex queue_mutex;
     IDXGISwapChain* source_swap_chain{};
+    // False for OptiScaler's bridge chain, which is only borrowed: its final
+    // Release destroys the frame generation context shared by every chain, so
+    // a reference kept here would take down the chain that replaced it.
+    bool source_swap_chain_owned{};
     IDXGISwapChain3* swap_chain{};
     // Which Direct3D version the intercepted swap chain belongs to.  This build
     // only ever sets D3D11 -- the D3D12 submission machinery (queue, fence,
@@ -240,7 +249,8 @@ struct EmbeddedState {
     EmbeddedRenderApi render_api{EmbeddedRenderApi::None};
     ID3D11Device* d3d11_device{};
     ID3D11DeviceContext* d3d11_context{};
-    ID3D11RenderTargetView* d3d11_render_target{};
+    std::shared_ptr<EmbeddedD3D11ContextProtection> d3d11_context_protection;
+    EmbeddedD3D11RenderTarget d3d11_render_target;
     bool dx11_initialized{};
     DXGI_FORMAT render_target_format{DXGI_FORMAT_UNKNOWN};
     HWND window{};
@@ -260,19 +270,20 @@ struct EmbeddedState {
     // The existing ImGui draw data may be submitted again while the plugin
     // gate is busy, until Render starts preparing another frame or target.
     bool completed_ui_frame{};
+    std::atomic_bool imgui_frame_skipped{false};
     bool lifecycle_invoker_bound{};
     bool plugins_loaded{};
     std::atomic<RendererLifecycle> renderer{RendererLifecycle::Cold};
     std::uint64_t selected_area{};
+    // Updated under render_mutex after a usable frame or successful resize.
+    std::chrono::steady_clock::time_point last_source_present{};
     cabbird::UiServiceRegistry ui_services;
     EmbeddedInputMailbox input_mailbox;
 };
 
 extern std::atomic<EmbeddedState*> g_state;
-extern PresentFn g_present;
-extern Present1Fn g_present1;
-extern ResizeBuffersFn g_resize_buffers;
-extern ResizeBuffers1Fn g_resize_buffers1;
+// The vtable of OptiScaler's bridge chain while that chain is hooked.
+extern std::atomic<void* const*> g_bridge_vtable;
 inline constexpr std::string_view kRendererHookOwner = "cabbird.renderer";
 inline constexpr std::uint64_t kRendererHookGeneration = 1;
 

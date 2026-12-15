@@ -113,6 +113,18 @@ struct InputControl final {
             control.code < kInputMouseButtonCount);
 }
 
+// Win32 VK mouse codes name mouse controls, not keyboard array positions.
+[[nodiscard]] constexpr InputControl InputControlForVirtualKey(std::uint16_t key) noexcept {
+    switch (key) {
+    case 0x01: return InputControl::ForMouse(InputMouseButton::Left);
+    case 0x02: return InputControl::ForMouse(InputMouseButton::Right);
+    case 0x04: return InputControl::ForMouse(InputMouseButton::Middle);
+    case 0x05: return InputControl::ForMouse(InputMouseButton::X1);
+    case 0x06: return InputControl::ForMouse(InputMouseButton::X2);
+    default: return InputControl::ForKey(key);
+    }
+}
+
 struct InputSnapshot final {
     std::uint64_t frame{};
     std::uint64_t sequence{};
@@ -148,6 +160,8 @@ struct InputFrameState final {
     std::int32_t mouse_wheel_delta{};
     std::array<bool, kInputKeyCount> keys{};
     std::array<bool, kInputMouseButtonCount> mouse_buttons{};
+    // Foreground ownership of the input source, independent of UI widget focus.
+    bool window_focused{true};
 };
 
 // UI data is only an ingress-time routing decision. It is intentionally absent
@@ -184,6 +198,14 @@ struct InputFrameResult final {
     std::optional<InputUiCaptureSnapshot> ui_capture;
     std::vector<InputTransition> transitions;
     InputResetReason reset_reason{InputResetReason::None};
+};
+
+// Describes which asynchronous controls active InputService consumers actually
+// inspect, allowing platform adapters to skip polling unused virtual keys.
+struct InputPollingInterest final {
+    bool full_key_snapshot{};
+    std::array<bool, kInputKeyCount> watched_keys{};
+    std::array<bool, kInputMouseButtonCount> watched_mouse_buttons{};
 };
 
 struct HotkeyHandle final {
@@ -287,6 +309,9 @@ public:
     // has published its first frame.
     [[nodiscard]] std::optional<InputUiCaptureSnapshot> RecordUiCapture(
         InputUiCaptureState capture);
+    // Snapshot/transition/edge queries renew the 2000 ms full-key polling window
+    // on demand without blocking; after an idle period, the first call returns
+    // the latest published snapshot and subsequent frames are full-polled.
     [[nodiscard]] InputSnapshot Snapshot() const;
     [[nodiscard]] std::vector<InputTransition> Transitions() const;
     [[nodiscard]] std::optional<InputUiCaptureSnapshot> UiCapture() const;
@@ -300,6 +325,7 @@ public:
     [[nodiscard]] bool ReleaseHotkey(
         const std::shared_ptr<PluginScope>& scope, HotkeyHandle handle);
     [[nodiscard]] std::size_t HotkeyCount() const;
+    [[nodiscard]] InputPollingInterest PollingInterest() const;
 
 private:
     class Impl;

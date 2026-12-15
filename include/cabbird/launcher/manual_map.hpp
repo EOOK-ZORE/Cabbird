@@ -74,6 +74,7 @@ struct ManualMapOptions final {
     std::filesystem::path ini_path;
     std::uint32_t level{CABBIRD_LEVEL_FROM_INI};
     std::chrono::milliseconds timeout{std::chrono::seconds(30)};
+    bool compatibility_mode{false};
 };
 
 /* Decide which cabbird_overlay.ini gets delivered to the mapped image.

@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/azur_player_binding.hpp"
 
 #include "cabbird/il2cpp.hpp"

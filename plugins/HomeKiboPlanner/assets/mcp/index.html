@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Home Kibo Planner MCP</title>
+<style>
+  body { font: 14px/1.5 system-ui, "Segoe UI", sans-serif; margin: 24px; max-width: 840px; color: #1b1b1f; background: #fafafb; }
+  h1 { font-size: 18px; margin: 0 0 16px; }
+  p { margin: 0 0 12px; word-break: break-all; }
+  button { font: inherit; padding: 6px 14px; border: 1px solid #c8c8d0; border-radius: 6px; background: #fff; cursor: pointer; }
+  button:disabled { color: #8a8a94; cursor: default; }
+  button:active:not(:disabled) { background: #eee; }
+  pre { margin: 12px 0 0; padding: 12px; background: #fff; border: 1px solid #e2e2e8; border-radius: 6px; overflow: auto; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>Home Kibo Planner MCP</h1>
+<p id="endpoint"></p>
+<button id="copy" type="button">Copy configuration</button>
+<pre id="config"></pre>
+<script src="app.js"></script>
+</body>
+</html>

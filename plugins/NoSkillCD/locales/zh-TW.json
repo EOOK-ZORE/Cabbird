@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "hotkeys.unavailable": "此快捷鍵無法使用，請改用其他組合",
+    "window.title": "技能無冷卻",
+    "plugin.description": "清除角色、奇波連攜、騎乘技能與衝刺的冷卻並補滿充能",
+    "log.api_missing": "技能無冷卻：IL2CPP 中繼資料介面不可用",
+    "log.method_missing": "技能無冷卻：未找到冷卻重置方法",
+    "log.entities_missing": "技能無冷卻：無法讀取遊戲實體列表，{0} 缺失或類型不符",
+    "log.pet_method_missing": "技能無冷卻：奇波連攜技冷卻中繼資料不可用",
+    "log.mount_method_missing": "技能無冷卻：騎乘衝刺冷卻中繼資料不可用",
+    "log.ready": "技能無冷卻：中繼資料已就緒",
+    "log.filled": "技能無冷卻：{0} 個活體，其中 {1} 個是玩家的，已清除 {2} 個的冷卻",
+    "log.runtime_failed": "技能無冷卻：執行階段存取失敗（{0}）",
+    "hotkeys.title": "快捷鍵",
+    "hotkeys.listening": "請按下快捷鍵…",
+    "hotkeys.clear": "清除",
+    "hotkeys.control": "Ctrl",
+    "hotkeys.shift": "Shift",
+    "hotkeys.alt": "Alt",
+    "hotkeys.super": "Win",
+    "hotkeys.hold": "按住",
+    "hotkeys.unbound": "未綁定",
+    "hotkeys.key-code": "按鍵 {0}",
+    "hotkeys.mouse": "滑鼠 {0}",
+    "settings.enabled": "啟用技能無冷卻",
+    "log.save": "技能無冷卻設定儲存失敗"
+  }
+}

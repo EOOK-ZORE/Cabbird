@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "repository": {
-    "label": "1bananachicken/Cabbird",
-    "url": "https://github.com/1bananachicken/Cabbird"
-  }
+    "label": "CabbirdAP/Cabbird",
+    "url": "https://github.com/CabbirdAP/Cabbird"
+  },
+  "discordUrl": "https://discord.gg/tfeh8QQ9Vy"
 }

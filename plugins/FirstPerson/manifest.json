@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 2,
+  "id": "cabbird.first-person",
+  "name": "First Person",
+  "description": "First-person camera with automatic eye positioning for each character, manual eye height, forward offset and field of view, optional model hiding, and automatic restoration when disabled.",
+  "author": "Cabbird",
+  "license": "AGPL-3.0-only",
+  "version": "1.0.0",
+  "entry": "plugin.dll",
+  "api": { "major": 1, "minMinor": 0, "maxMinor": 0 },
+  "games": ["ap"],
+  "builds": ["ap-*"],
+  "loadPhase": "game-ready",
+  "services": [
+    { "id": "cabbird.core", "minVersion": 1 },
+    { "id": "cabbird.ui", "minVersion": 1 },
+    { "id": "cabbird.window", "minVersion": 1 },
+    { "id": "cabbird.input", "minVersion": 1 },
+    { "id": "cabbird.localization", "minVersion": 1 },
+    { "id": "cabbird.config", "minVersion": 1 },
+    { "id": "cabbird.scheduler", "minVersion": 1 },
+    { "id": "cabbird.game-lifecycle", "minVersion": 1 },
+    { "id": "cabbird.unity.il2cpp", "minVersion": 2 },
+    { "id": "cabbird.unity.player", "minVersion": 1 },
+    { "id": "cabbird.unity.transform", "minVersion": 1 },
+    { "id": "cabbird.unity.method-hook", "minVersion": 1 }
+  ],
+  "capabilities": [
+    "ui", "ui-window", "input", "configuration", "scheduler", "unity-il2cpp",
+    "unity-player-snapshot", "unity-transform", "interop-hook"
+  ]
+}

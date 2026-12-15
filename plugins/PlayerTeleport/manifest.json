@@ -4,8 +4,8 @@
   "name": "Player Teleport",
   "author": "Cabbird",
   "license": "AGPL-3.0-only",
-  "version": "1.2.2",
-  "description": "Teleport the controlled player or host-classified role entities using Game-domain intents and later position verification. Reads the currently tracked map target on request, supports an optional persisted hotkey that reads the current target before teleporting, and holds player motion during the jump. Coordinate, rotation, list and window settings persist across restarts.",
+  "version": "1.3.0",
+  "description": "Teleport the controlled player, tracked targets, map cursor or saved named points. Supports ground snapping, streamed ground landing, point import/export, cross-map task transfers and configurable hotkeys.",
   "entry": "plugin.dll",
   "api": {
     "major": 1,
@@ -50,8 +50,7 @@
     },
     {
       "id": "cabbird.input",
-      "minVersion": 1,
-      "optional": true
+      "minVersion": 1
     },
     {
       "id": "cabbird.unity.player-motion",
@@ -72,13 +71,21 @@
     },
     {
       "id": "cabbird.unity.il2cpp",
-      "minVersion": 1,
+      "minVersion": 2,
       "optional": true
     },
     {
       "id": "cabbird.unity.metadata",
       "minVersion": 1,
       "optional": true
+    },
+    {
+      "id": "cabbird.storage",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.plugin-state",
+      "minVersion": 1
     },
     {
       "id": "cabbird.profile",
@@ -89,6 +96,10 @@
       "id": "cabbird.json",
       "minVersion": 1,
       "optional": true
+    },
+    {
+      "id": "cabbird.game-lifecycle",
+      "minVersion": 1
     }
   ],
   "capabilities": [
@@ -103,6 +114,7 @@
     "scheduler",
     "unity-metadata",
     "unity-il2cpp",
+    "storage",
     "json"
   ]
 }

@@ -30,7 +30,7 @@ struct LauncherThemeArtwork final {
     // Relative to the Cabbird runtime root, so the installation remains movable.
     std::string background;
     int background_mode{-1};  // -1 follows layout; 0 disabled, 1 center, 2 crop, 3 stretch.
-    float surface_opacity{};  // -1 follows the layout's veil.
+    float surface_opacity{-1.0f};  // -1 follows the layout's veil.
 
     friend bool operator==(const LauncherThemeArtwork&, const LauncherThemeArtwork&) = default;
 };
@@ -54,8 +54,11 @@ struct LauncherUpdateConfiguration final {
 
 struct LauncherConfiguration final {
     AzurPromiliaClient selected_client{AzurPromiliaClient::MainlandChina};
+    bool skip_official_launcher{true};
+    bool close_after_attach{true};
+    bool compatibility_mode{false};
     // Launcher appearance is independent of the in-game platform settings.
-    std::string theme{"paper"};
+    std::string theme{"naiwa"};
     // Empty preserves the runtime ini language when upgrading an older launcher.
     std::string language;
     LauncherThemeArtwork artwork;

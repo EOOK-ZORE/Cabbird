@@ -622,18 +622,18 @@ var MAX_STICKERS = 64;                 // 超过即整个文件被运行时拒�
 var MAX_PATH_LENGTH = 512;             // path 超过即整个文件被运行时拒绝
 var MAX_LAYOUT_BYTES = 256 * 1024;     // 文件超过即整个文件被运行时拒绝
 /* 两块真实画面，比例不同，所以各自一份布局：启动器窗口的 shell 画布（运行时已经去掉左右
- * 透明贴纸带，画布就是整个窗口），以及游戏内主界面。切换设计目标会整套切换画布、背景和贴纸，
+ * 透明贴纸带，上方透明区不计入画布），以及游戏内主界面。切换设计目标会整套切换画布、背景和贴纸，
  * 因为同一张贴纸的归一化坐标在两种比例下落到不同的控件上。 */
 var CANVAS_PRESETS = {
   launcher: {
-    width: 1280, height: 860, label: '启动器', bandLeft: 0, bandRight: 0, bandTop: 0,
+    width: 1280, height: 860, label: '启动器', bandLeft: 0, bandRight: 0, bandTop: 69.3,
     guide: 'launcher', suffix: '.launcher.json',
-    fileHint: '<配色>.launcher.json（启动器专用，例如 paper.launcher.json）'
+    fileHint: '<配色>.launcher.json（启动器专用，例如 naiwa.launcher.json）'
   },
   shell: {
     width: 1180, height: 700, label: '游戏内主界面', bandLeft: 0, bandRight: 0, bandTop: 0,
     guide: 'shell', suffix: '.json',
-    fileHint: '<配色>.json（游戏内主界面，例如 paper.json）'
+    fileHint: '<配色>.json（游戏内主界面，例如 naiwa.json）'
   }
 };
 var TARGET_ORDER = ['launcher', 'shell'];
@@ -1504,7 +1504,8 @@ function drawLauncherGuide(ctx, vw, vh) {
   ctx.fillStyle = 'rgba(196,206,228,0.8)';
   ctx.fillText('正文卡（内容区，内边距 20 × 18）', cardX + padX + 8 * s, cardTop + padY + 14 * s);
 
-  // 仅当某个目标声明窗口外可见范围时绘制；Cabbird 两个目标均裁切在画布内。
+  // 贴纸带的真实可视范围：贴纸越过画布到这几条虚线为止都还看得见。启动器只在上方留一条
+  // 带子，左右没有；仍然带边距的目标才画。
   if (preset.bandLeft > 0 || preset.bandRight > 0 || preset.bandTop > 0) {
     ctx.setLineDash([4 * s, 8 * s]);
     ctx.strokeStyle = 'rgba(255,138,61,0.7)';

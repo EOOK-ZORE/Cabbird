@@ -20,7 +20,8 @@ struct Status {
     char original_text[1153]{};
 };
 void Bind(const CabbirdIl2CppServiceV1*, const CabbirdUnityMetadataServiceV1*, const CabbirdHookServiceV1*, std::uintptr_t verified_refresh = 0, std::uintptr_t verified_identity = 0);
-// Native copies only; callable from Draw. No managed entry point here.
+// Validation is safe on Render. Only the Game owner publishes effective requests.
+bool ValidateSettings(const Settings& settings, std::string& error);
 bool Configure(const Settings& settings, std::string& error);
 Status Snapshot();
 CabbirdStatusV1 RestoreForStop();

@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/web_server.hpp"
 
 #include "cabbird/reliable_storage.hpp"
@@ -362,7 +363,7 @@ struct WebServer::Impl final : std::enable_shared_from_this<Impl> {
         if (!app) return {404, {}, {}};
         std::string path = request.path.substr(app->route.size() - 1);
         if (path.starts_with("/api/")) {
-            const auto token = request.headers.find("x-cabbird-token");
+            const auto token = request.headers.find(CABBIRD_TEXT("x-cabbird-token"));
             if (token == request.headers.end() || token->second != app->session_token) return {403, {}, {}};
             auto pending = std::make_shared<PendingReply>();
             if (!submit(app->scope->Owner(), app->handle.generation,

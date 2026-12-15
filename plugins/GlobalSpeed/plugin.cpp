@@ -1,7 +1,10 @@
+// Plugin origin: Uiharu.
+// Source: https://github.com/CarolBcsi/Cabbird/tree/205ff48
 // Scales global game speed by setting UnityEngine.Time.timeScale while enabled.
 // The factor and enabled state persist across restarts. No compatibility profile
 // is needed: the method is resolved by name from the live IL2CPP metadata.
 #include "cabbird/plugin_support/spatial.hpp"
+#include "cabbird/plugin_support/feature_hotkeys.hpp"
 #include "cabbird/sdk/cpp.hpp"
 #include "cabbird/sdk/localization.hpp"
 #include "cabbird/sdk/services/game_lifecycle.h"
@@ -48,6 +51,8 @@ struct Context {
     explicit Context(const CabbirdHostApiV1* host) : text(host) {}
     cabbird::sdk::Localizer text;
     ConfigStore config;
+    FeatureHotkeys hotkeys;
+    std::mutex settings_mutex;
     const CabbirdUiServiceV1* ui{};
     const CabbirdCoreServiceV1* core{};
     const CabbirdIl2CppServiceV1* il2cpp{};
@@ -57,7 +62,8 @@ struct Context {
     Settings settings;
     const Method* set_scale{};
     const Method* get_scale{};
-    std::atomic_bool enabled{false};
+    std::atomic_bool enabled{false}; // Effective, never serialized.
+    bool previous_enabled{}; // Game domain only.
     std::atomic<float> factor{kDefaultFactor};
     std::atomic_bool refresh{false};
     // Game domain only, including the stop cleanup callback.
@@ -142,9 +148,26 @@ CabbirdStatusV1 CABBIRD_CALL Restore(void* raw, const CabbirdIl2CppApiV1* api) n
     } catch (...) { return Status(CABBIRD_STATUS_V1_FAILED); }
 }
 
+CabbirdStatusV1 BindFeatureHotkeys(Context& c, const CabbirdHostApiV1* host) {
+    return c.hotkeys.Bind(host, c.text, {{
+        "enabled", "settings.enabled", "Scale global speed",
+        [&c] { std::scoped_lock lock(c.settings_mutex); return c.settings.enabled != 0; },
+        [&c](bool value, bool transient) {
+            if (transient) { c.enabled.store(value); return; }
+            std::scoped_lock lock(c.settings_mutex);
+            c.settings.enabled = value;
+            c.enabled.store(value);
+            c.refresh.store(true);
+            if (!c.config.Queue(Json(c.settings)))
+                LogOnce(c, c.save_failure_logged, "log.save_failed", "Global speed settings could not be queued for saving.");
+        }, {}, {}
+    }});
+}
+
 // The host runs this cleanup on the Game domain before Lifecycle Stop().
 CabbirdStatusV1 CABBIRD_CALL Cleanup(void* raw) noexcept {
     auto& c = *static_cast<Context*>(raw);
+    if (!c.hotkeys.ReleaseHolds()) return Status(CABBIRD_STATUS_V1_FAILED);
     c.enabled.store(false);
     if (!c.scale_override) return Ok();
     const auto status = c.il2cpp->with_runtime(c.il2cpp->user, Restore, &c);
@@ -156,6 +179,10 @@ CabbirdStatusV1 CABBIRD_CALL Cleanup(void* raw) noexcept {
 void CABBIRD_CALL Update(void* raw, double) noexcept {
     try {
         auto& c = *static_cast<Context*>(raw);
+        { std::scoped_lock lock(c.settings_mutex); c.enabled.store(c.settings.enabled != 0); }
+        static_cast<void>(c.hotkeys.Update());
+        const bool effective = c.enabled.load();
+        if (effective != c.previous_enabled) { c.previous_enabled = effective; c.refresh.store(true); }
         if (c.refresh.exchange(false)) {
             c.apply_requested = true;
             c.nextApply = {};
@@ -194,21 +221,22 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
     try {
         auto& c = *static_cast<Context*>(raw);
         CabbirdWindowStateV1 state{sizeof(state)};
-        if (!c.window.id || !Succeeded(c.windows->state(c.windows->user, c.window, &state)) || !state.open) return;
+        if (!c.window.id || !Succeeded(c.windows->state(c.windows->user, c.window, &state)) || !state.open) { c.hotkeys.CancelCapture(); return; }
         std::int32_t visible{};
-        if (!Succeeded(c.windows->begin(c.windows->user, c.window, 0, &visible))) return;
+        if (!Succeeded(c.windows->begin(c.windows->user, c.window, 0, &visible))) { c.hotkeys.CancelCapture(); return; }
         struct EndWindow { Context& c; ~EndWindow() { static_cast<void>(c.windows->end(c.windows->user, c.window)); } } end{c};
-        if (!visible) return;
+        if (!visible) { c.hotkeys.CancelCapture(); return; }
+        std::scoped_lock lock(c.settings_mutex);
         const auto before = c.settings;
         DrawContent(c);
+        c.hotkeys.Draw(c.ui);
         if (c.settings != before && Valid(c.settings)) {
-            c.enabled.store(c.settings.enabled);
             c.factor.store(c.settings.factor);
             c.refresh.store(true);
             if (!c.config.Queue(Json(c.settings)))
                 LogOnce(c, c.save_failure_logged, "log.save_failed", "Global speed settings could not be queued for saving.");
         }
-    } catch (...) { auto& c = *static_cast<Context*>(raw); LogOnce(c, c.draw_failure_logged, "log.draw_failed", "Global speed window update failed."); }
+    } catch (...) { auto& c = *static_cast<Context*>(raw); c.hotkeys.CancelCapture(); LogOnce(c, c.draw_failure_logged, "log.draw_failed", "Global speed window update failed."); }
 }
 
 CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** output) noexcept {
@@ -232,6 +260,8 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** output) n
         catch (...) {}
         c->enabled.store(c->settings.enabled);
         c->factor.store(c->settings.factor);
+        const auto hotkeys = BindFeatureHotkeys(*c, host);
+        if (!Succeeded(hotkeys)) return hotkeys;
         const auto cleanup = c->lifecycle->register_stop_cleanup(c->lifecycle->user, Cleanup, c.get(), &c->cleanup);
         if (!Succeeded(cleanup)) return cleanup;
         *output = c.release();
@@ -257,7 +287,9 @@ CabbirdStatusV1 CABBIRD_CALL Stop(void* raw, std::uint32_t) noexcept {
     try {
         auto& c = *static_cast<Context*>(raw);
         c.enabled.store(false);
-        auto result = c.config.Stop() ? Ok() : Status(CABBIRD_STATUS_V1_FAILED);
+        const bool hotkeys_saved = c.hotkeys.Stop();
+        const bool settings_saved = c.config.Stop();
+        auto result = hotkeys_saved && settings_saved ? Ok() : Status(CABBIRD_STATUS_V1_FAILED);
         if (c.window.id) {
             const auto status = c.windows->release_window(c.windows->user, c.window);
             if (Succeeded(status) || status.code == CABBIRD_STATUS_V1_NOT_FOUND) c.window = {};
@@ -278,7 +310,7 @@ CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(CabbirdPlug
     if (!d || d->struct_size < sizeof(*d) || d->api_major != CABBIRD_PLUGIN_API_V1_MAJOR)
         return {CABBIRD_STATUS_V1_INVALID_ARGUMENT, 0, {}};
     *d = {sizeof(*d), CABBIRD_PLUGIN_API_V1_MAJOR, CABBIRD_PLUGIN_API_V1_MINOR,
-          StringView("cabbird.global-speed"), StringView("Global Speed"), StringView("Cabbird"), StringView("1.0.0"),
+          StringView("uiharu.global-speed"), StringView("Global Speed"), StringView("Uiharu"), StringView("1.0.0"),
           Load, Start, Stop, Unload, Update, Draw};
     return Ok();
 }

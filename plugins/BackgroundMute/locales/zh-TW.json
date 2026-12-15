@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "window.title": "背景靜音",
+    "plugin.description": "遊戲切換至背景時自動靜音，回到遊戲或停用插件後，還原原本的靜音狀態",
+    "log.com_failed": "背景靜音：無法初始化 Windows 音訊服務",
+    "log.session_missing": "背景靜音：找不到此處理程序的音訊工作階段",
+    "log.mute_failed": "背景靜音：無法恢復音訊工作階段的靜音狀態"
+  }
+}

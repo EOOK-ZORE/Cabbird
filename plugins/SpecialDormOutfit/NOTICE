@@ -1,0 +1,21 @@
+SpecialDormOutfit v1.0.0
+Copyright (C) 2026 Lazarites
+Author and maintainer: Lazarites
+License for the plugin implementation: AGPL-3.0-only
+The complete license is provided by the repository root LICENSE
+
+This plugin uses Cabbird's AGPL-3.0-only SDK and built-in plugin helpers
+Source: https://github.com/CabbirdAP/Cabbird
+The original dorm-outfit discovery implementation is derived from DormOutfit
+by Sakuya, distributed in Cabbird under AGPL-3.0-only
+Source: https://github.com/CabbirdAP/Cabbird/tree/main/plugins/DormOutfit
+
+JSON for Modern C++ 3.11.3
+Copyright (c) 2013-2022 Niels Lohmann
+License: MIT (see ../../third_party/licenses/nlohmann-json-LICENSE.txt)
+Source: https://github.com/nlohmann/json/tree/v3.11.3
+
+Runtime mesh data are read from the installed game and are not redistributed
+Compact fitting and partition references are derived from Azur Promilia client assets
+Game asset names and rights remain with their respective owners
+The plugin software license does not claim ownership of the game's assets

@@ -45,10 +45,26 @@ endif()
 message(STATUS "Cabbird version: ${CABBIRD_VERSION_STRING} (generated into the SDK headers)")
 
 option(CABBIRD_ENABLE_ASAN "Instrument Cabbird targets with MSVC AddressSanitizer" OFF)
+option(CABBIRD_ENABLE_MSVC_MP
+    "Enable MSVC /MP multi-processor compilation (disable when using sccache/ccache)" ON)
+option(CABBIRD_ENABLE_PLUGIN_PCH
+    "Enable shared precompiled headers for builtin plugins (disable when using sccache/ccache)" ON)
 if(MSVC)
-    add_compile_options(
-        $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>
-        $<$<COMPILE_LANGUAGE:C,CXX>:/FS>)
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+    # Enable intra-project multi-processor compilation across all C/C++ targets
+    # and let MSBuild schedule cl.exe across projects within the global core budget.
+    if(CABBIRD_ENABLE_MSVC_MP)
+        add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/MP>)
+    endif()
+    set(CMAKE_VS_GLOBALS "UseMultiToolTask=true;EnforceProcessCountAcrossBuilds=true")
+    # Embed object debug info (/Z7) instead of sharing vc14x.pdb (/Zi + /FS) so parallel
+    # compiles never contend on mspdbsrv.exe and sccache can cache objects cleanly;
+    # link.exe /DEBUG still emits full standalone PDBs for the Symbols component.
+    foreach(cabbird_z7_variable IN ITEMS
+            CMAKE_C_FLAGS_DEBUG CMAKE_CXX_FLAGS_DEBUG
+            CMAKE_C_FLAGS_RELWITHDEBINFO CMAKE_CXX_FLAGS_RELWITHDEBINFO)
+        string(REPLACE "/Zi" "/Z7" ${cabbird_z7_variable} "${${cabbird_z7_variable}}")
+    endforeach()
 endif()
 # The manual-map exception bridge requires the dynamic MSVC runtime (/MD).
 # Keep CMake's default runtime for Cabbird and its dependencies.

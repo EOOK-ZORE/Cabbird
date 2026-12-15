@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "cabbird.damage-replay",
   "name": "Damage Multiplier",
-  "description": "Replays controlled-player damage through validated game-owned damage execution.",
+  "description": "Replays damage through validated game-owned execution with individual switches for you and two co-op players.",
   "author": "Cabbird",
   "license": "AGPL-3.0-only",
   "version": "1.0.0",
@@ -63,6 +63,14 @@
     {
       "id": "cabbird.unity.player",
       "minVersion": 1
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.game-lifecycle",
+      "minVersion": 1
     }
   ],
   "capabilities": [
@@ -74,6 +82,7 @@
     "json",
     "unity-il2cpp",
     "unity-metadata",
-    "unity-player-snapshot"
+    "unity-player-snapshot",
+    "input"
   ]
 }

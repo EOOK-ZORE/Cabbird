@@ -1,3 +1,5 @@
+// Plugin origin: Uiharu.
+// Source: https://github.com/CarolBcsi/Cabbird/tree/205ff48
 // Forces critical hits for the controlled player's damage: after the game's own
 // DamageElementBase.CreateCriticalRandom computed the roll, the detour rewrites the
 // criticalRandom field to its minimum, so a hit with any critical rate crits.
@@ -7,6 +9,7 @@
 // detour only acts on damage whose attacker or source is the controlled player, so monsters
 // and bosses keep the game's own roll.
 #include "cabbird/plugin_support/spatial.hpp"
+#include "cabbird/plugin_support/feature_hotkeys.hpp"
 #include "cabbird/sdk/services/game_lifecycle.h"
 #include "cabbird/sdk/services/unity_metadata.h"
 #include "cabbird/sdk/profile.hpp"
@@ -29,7 +32,7 @@ constexpr std::string_view kType = "Lens.Gameplay.Modules.BigWorld.DamageElement
 constexpr std::string_view kElementType = "Lens.Gameplay.Modules.BigWorld.BaseElement";
 constexpr std::string_view kData = "Lens.Gameplay.Modules.BigWorld.BaseData";
 constexpr std::string_view kMethod = "CreateCriticalRandom";
-constexpr std::string_view kContract = "cabbird.always-crit.v1";
+constexpr std::string_view kContract = "uiharu.always-crit.v1";
 
 struct Settings {
     int enabled{0};
@@ -46,6 +49,8 @@ struct Layout {
 struct Context {
     explicit Context(const CabbirdHostApiV1* host) : text(host) {}
     Localizer text;
+    cabbird::plugins::FeatureHotkeys hotkeys;
+    std::mutex settings_mutex;
     ConfigStore config;
     const CabbirdCoreServiceV1* core{};
     const CabbirdHookServiceV1* hooks{};
@@ -211,15 +216,28 @@ void RefreshControlled(Context& c) noexcept {
 }
 
 void SaveSettings(Context& c) {
-    c.enabled.store(c.settings.enabled != 0);
     if (!c.config.Queue(Json(c.settings)))
         LogOnce(c, 64, "log.save_failed", "Always Crit settings could not be queued for saving.");
+}
+
+CabbirdStatusV1 BindFeatureHotkeys(Context& c,const CabbirdHostApiV1* host) {
+    return c.hotkeys.Bind(host,c.text,{{
+        "enabled", "settings.enabled", "Always Crit",
+        [&c] {std::scoped_lock lock(c.settings_mutex);return c.settings.enabled!=0;},
+        [&c](bool value,bool transient) {
+            c.enabled.store(value);
+            if (transient) return;
+            std::scoped_lock lock(c.settings_mutex);c.settings.enabled=value;SaveSettings(c);
+        }, {}, {}
+    }});
 }
 
 // Game domain under a lifecycle lease: the host runs this before on_stop, after ordinary
 // callbacks were frozen and the hook was drained.
 CabbirdStatusV1 CABBIRD_CALL Cleanup(void* raw) noexcept {
     auto& c = *static_cast<Context*>(raw);
+    if (!c.hotkeys.ReleaseHolds()) return Status(CABBIRD_STATUS_V1_FAILED);
+    c.enabled.store(false);
     c.running.store(false);
     return ReleaseHook(c) ? Ok() : Status(CABBIRD_STATUS_V1_FAILED);
 }
@@ -228,6 +246,8 @@ void CABBIRD_CALL Update(void* raw, double) noexcept {
     auto& c = *static_cast<Context*>(raw);
     try {
         if (!c.running.load()) return;
+        {std::scoped_lock lock(c.settings_mutex);c.enabled.store(c.settings.enabled!=0);}
+        static_cast<void>(c.hotkeys.Update());
         EnsureHook(c);
         if (c.hook.id) RefreshControlled(c);
     } catch (...) {}
@@ -245,15 +265,17 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
     try {
         auto& c = *static_cast<Context*>(raw);
         CabbirdWindowStateV1 state{sizeof(state)};
-        if (!c.window.id || !Succeeded(c.windows->state(c.windows->user, c.window, &state)) || !state.open) return;
+        if (!c.window.id || !Succeeded(c.windows->state(c.windows->user, c.window, &state)) || !state.open) {c.hotkeys.CancelCapture();return;}
         std::int32_t visible{};
-        if (!Succeeded(c.windows->begin(c.windows->user, c.window, 0, &visible))) return;
+        if (!Succeeded(c.windows->begin(c.windows->user, c.window, 0, &visible))) {c.hotkeys.CancelCapture();return;}
         struct End { Context& c; ~End() { static_cast<void>(c.windows->end(c.windows->user, c.window)); } } end{c};
-        if (!visible) return;
+        if (!visible) {c.hotkeys.CancelCapture();return;}
+        std::scoped_lock lock(c.settings_mutex);
         const auto before = c.settings;
         DrawContents(c);
+        c.hotkeys.Draw(c.ui);
         if (c.settings != before && Valid(c.settings)) SaveSettings(c);
-    } catch (...) { auto& c = *static_cast<Context*>(raw); LogOnce(c, 128, "log.draw_failed", "Always Crit window update failed."); }
+    } catch (...) { auto& c = *static_cast<Context*>(raw); c.hotkeys.CancelCapture(); LogOnce(c, 128, "log.draw_failed", "Always Crit window update failed."); }
 }
 
 CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** output) noexcept {
@@ -311,6 +333,8 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** output) n
         try { if (const auto json = c->config.Read()) { const auto loadedSettings = json->get<Settings>(); if (Valid(loadedSettings)) c->settings = loadedSettings; } }
         catch (...) {}
         c->enabled.store(c->settings.enabled != 0);
+        const auto hotkeys = BindFeatureHotkeys(*c,host);
+        if (!Succeeded(hotkeys)) return hotkeys;
         const auto cleanup = c->lifecycle->register_stop_cleanup(c->lifecycle->user, Cleanup, c.get(), &c->cleanup);
         if (!Succeeded(cleanup)) return cleanup;
         *output = c.release();
@@ -340,7 +364,9 @@ CabbirdStatusV1 CABBIRD_CALL Stop(void* raw, std::uint32_t) noexcept {
         c.running.store(false);
         c.enabled.store(false);
         bool released = ReleaseHook(c);
-        const bool saved = c.config.Stop();
+        const bool hotkeys_saved = c.hotkeys.Stop();
+        const bool settings_saved = c.config.Stop();
+        const bool saved = hotkeys_saved && settings_saved;
         if (c.window.id) {
             const auto status = c.windows->release_window(c.windows->user, c.window);
             released = released && (Succeeded(status) || status.code == CABBIRD_STATUS_V1_NOT_FOUND);
@@ -366,7 +392,7 @@ CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(CabbirdPlug
     if (!d || d->struct_size < sizeof(*d) || d->api_major != CABBIRD_PLUGIN_API_V1_MAJOR)
         return {CABBIRD_STATUS_V1_INVALID_ARGUMENT, 0, {}};
     *d = {sizeof(*d), CABBIRD_PLUGIN_API_V1_MAJOR, CABBIRD_PLUGIN_API_V1_MINOR,
-          StringView("cabbird.always-crit"), StringView("Always Crit"), StringView("Cabbird"), StringView("1.0.0"),
+          StringView("uiharu.always-crit"), StringView("Always Crit"), StringView("Uiharu"), StringView("1.0.0"),
           Load, Start, Stop, Unload, Update, Draw};
     return Ok();
 }

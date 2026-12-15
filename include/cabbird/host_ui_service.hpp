@@ -16,10 +16,12 @@ namespace cabbird {
 // of a frame. ESP foreground drawing remains independent from this menu state.
 void SetHostUiMenusCollapsed(bool collapsed) noexcept;
 [[nodiscard]] bool HostUiMenusCollapsed() noexcept;
+// The startup notice suppresses plugin drawing and rejects collapse/hide requests
+// until the current session accepts it. Entering the gate reveals the UI.
 void SetHostUiPluginDrawSuppressed(bool suppressed) noexcept;
 [[nodiscard]] bool HostUiPluginDrawSuppressed() noexcept;
-// Independent from menu collapse: hide all host/plugin surfaces and overlays
-// without changing window visibility, locks, or the saved menu state.
+// Independent from menu collapse: hide host/plugin windows and ordinary overlays.
+// Persistent overlays remain visible; saved window and menu states are unchanged.
 void SetHostUiAllHidden(bool hidden) noexcept;
 [[nodiscard]] bool HostUiAllHidden() noexcept;
 void RequestHostUiManagementExpansion() noexcept;

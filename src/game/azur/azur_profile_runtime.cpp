@@ -247,6 +247,7 @@ public:
         for (std::size_t index = 0; index < methods.size(); ++index) {
             if (index != 0) json.push_back(',');
             json += "{\"id\":" + Quote(methods[index].key) +
+                ",\"attempted\":" + (methods[index].attempted ? std::string("true") : std::string("false")) +
                 ",\"bound\":" + (methods[index].bound ? std::string("true") : std::string("false")) +
                 ",\"address\":" + Quote(methods[index].bound
                     ? HexAddress(methods[index].address) : std::string{}) +
@@ -264,10 +265,8 @@ public:
     }
 
 private:
-    // Caller holds mutex_.  One entry per method the profile document declares.  The frame
-    // clock binds exactly one of them (`DispatchTickHook::MethodKey()`); reporting that the
-    // others are not attempted is the point -- a matrix row must never imply a binding that
-    // nobody performed.
+    // Caller holds mutex_. Merge on-demand service resolution with the frame
+    // clock's installation result; diagnostics never trigger their own lookup.
     [[nodiscard]] std::vector<UnityProfileMethodEvidence> UnityMethodEvidenceLocked() const {
         std::vector<UnityProfileMethodEvidence> methods;
         if (!unity_profile_) return methods;
@@ -275,10 +274,13 @@ private:
         const std::string clock_error = adapter_ ? adapter_->LastError() : std::string{};
         const std::string clock_how = adapter_ ? adapter_->ResolutionHow() : std::string{};
         const std::uintptr_t clock_address = adapter_ ? adapter_->DispatchAddress() : 0;
+        const auto resolutions = adapter_ ? adapter_->MethodEvidence()
+                                          : unity_profile_->MethodEvidence();
         for (const auto& key : unity_profile_->MethodKeys()) {
             UnityProfileMethodEvidence method;
             method.key = key;
             if (key == DispatchTickHook::MethodKey()) {
+                method.attempted = options_.start_frame_clock;
                 method.bound = clock_bound;
                 method.address = clock_bound ? clock_address : 0;
                 method.how = clock_bound
@@ -286,8 +288,9 @@ private:
                     : (clock_error.empty() ? std::string{"the frame clock is not installed"}
                                            : clock_error);
             } else {
-                method.attempted = false;
-                method.how = "documented in the profile; this host binds only the frame clock";
+                const auto found = std::find_if(resolutions.begin(), resolutions.end(),
+                    [&](const auto& resolution) { return resolution.key == key; });
+                if (found != resolutions.end()) method = *found;
             }
             methods.push_back(std::move(method));
         }
@@ -297,11 +300,7 @@ private:
     // The state the diagnostics JSON and the compatibility page report: it describes the
     // profile document and the bindings the host really performed.
     //
-    // Computed over the methods the host ATTEMPTS, not over every record in the document.  A
-    // record the host resolves lazily (the entity walk's `unity.transform.get_position`) is
-    // documented data, and counting it as an unbound binding made a healthy profile report
-    // `degraded` -- a status that means "some bindings failed" being used for "this address is
-    // recorded here".  The two are different claims and only the first is a defect.
+    // Unused on-demand methods have no result yet and cannot degrade a healthy binding.
     [[nodiscard]] UnityProfileState UnityResolutionStateLocked(
         const std::vector<UnityProfileMethodEvidence>& methods) const {
         if (!unity_profile_) return UnityProfileState::NoProfile;

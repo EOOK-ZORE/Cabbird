@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "outfits": [
+    {
+      "key": "xiaoyu",
+      "hero": 101010,
+      "unit": 104030,
+      "characterKey": "character.xiaoyu",
+      "character": "Tushan Xiaoyu",
+      "outfitKey": "outfit.special",
+      "outfit": "Special dorm outfit",
+      "garment": "garment-motion.cbor",
+      "partition": "xiaoyu-mesh-partitions.cbor",
+      "skin": "local-skin-tone.cbor",
+      "opacityGroups": {
+        "mesh_cloth02": 1,
+        "mesh_clothtrans": 2,
+        "mesh_clothtrans01": 1,
+        "mesh_clothtrans02": 0,
+        "mesh_clothtrans03": 0,
+        "mesh_clothtrans04": 1,
+        "mesh_clothstock01": 3,
+        "mesh_clothstock02": 3,
+        "mesh_clothstock03": 3,
+        "mesh_dorm_sleeves_opaque": 0
+      },
+      "groups": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "key": "misha",
+      "hero": 107002,
+      "unit": 105008,
+      "characterKey": "character.misha",
+      "character": "Misha",
+      "outfitKey": "outfit.special",
+      "outfit": "Special dorm outfit",
+      "garment": "misha-garment-motion.cbor",
+      "partition": "misha-mesh-partitions.cbor",
+      "skin": "misha-skin-tone.cbor",
+      "opacityGroups": {
+        "mesh_clothtrans": 1,
+        "mesh_special_misha_decor": 1,
+        "mesh_clothstock01": 3,
+        "mesh_clothstock02": 3,
+        "mesh_clothstock03": 3,
+        "mesh_special_misha_baked_coat": 1,
+        "mesh_special_misha_baked_underwear": 2
+      },
+      "groups": [
+        1,
+        2,
+        3
+      ]
+    }
+  ]
+}

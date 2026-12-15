@@ -12,6 +12,7 @@
 #include "cabbird/ui_resource_registry.hpp"
 #include "cabbird/ui_resource_render_backend.hpp"
 
+#include <array>
 #include <atomic>
 #include <filesystem>
 #include <chrono>
@@ -50,6 +51,10 @@ struct CallbackMetricsView {
     double p50_milliseconds{};
     double p95_milliseconds{};
     double p99_milliseconds{};
+    double mean_milliseconds{};
+    double peak_milliseconds{};
+    std::uint64_t calls_last_second{};
+    std::array<float, 60> milliseconds_per_second{};
 };
 
 struct PluginServiceVersionView {
@@ -80,6 +85,7 @@ struct PluginScopedCallbackMetricsView {
 };
 
 struct PluginPlatformDiagnosticsView {
+    std::uint64_t logs_last_minute{};
     bool capability_enforced{};
     std::vector<std::string> capabilities;
     std::vector<PluginServiceVersionView> services;
@@ -152,9 +158,6 @@ struct PluginStopDiagnostic {
 // indefinitely queued.
 using UiResourceWorkerDispatcher = std::function<bool(
     std::string owner, std::uint64_t generation, std::function<void()> callback)>;
-using PluginLoadPredicate = std::function<bool(const cabbird::PluginManifest& manifest)>;
-using PluginActivationObserver = std::function<void(
-    std::string_view plugin_id, std::uint64_t generation, bool entering)>;
 
 class PluginManager {
 public:
@@ -166,9 +169,7 @@ public:
         std::shared_ptr<cabbird::StructuredLogger> logger = {},
         cabbird::HotkeyDispatcher input_dispatcher = {},
         UiResourceWorkerDispatcher ui_resource_worker_dispatcher = {},
-        cabbird::IpcPost ipc_post = {},
-        PluginLoadPredicate load_predicate = {},
-        PluginActivationObserver activation_observer = {});
+        cabbird::IpcPost ipc_post = {});
     ~PluginManager();
 
     PluginManager(const PluginManager&) = delete;
@@ -226,15 +227,18 @@ public:
     [[nodiscard]] std::unordered_set<std::string> FavoritePlugins() const;
     // Must be called only from the validated game-thread anchor.
     void GameUpdate(double delta_seconds);
-    void Draw(void* imgui_context);
+    void Draw(void* imgui_context, bool persistent_overlays_only = false);
+    [[nodiscard]] bool HasHiddenRenderWork() const noexcept;
     void SetImGuiContext(void* imgui_context) noexcept;
     void SetUiService(const CabbirdUiServiceV1* service);
     // Must be set before LoadAll; locale and plugin catalogs are frozen per generation.
     void SetTranslator(std::shared_ptr<const cabbird::Translator> translator) noexcept;
+    void SetCompatibilityMode(bool enabled) noexcept;
     // Render ingress publishes host-normalized state. Persistent input state is
     // deliberately independent from the frame-local UI capture arbitration.
     void PublishInputFrame(
         const cabbird::InputFrameState& frame, cabbird::InputUiCaptureState capture = {});
+    [[nodiscard]] cabbird::InputPollingInterest InputPollingInterest() const noexcept;
     void PublishUiCapture(cabbird::InputUiCaptureState capture);
     void ResetInput(cabbird::InputResetReason reason) noexcept;
     void OnUiDeviceLost() noexcept;
@@ -298,8 +302,6 @@ public:
 
 private:
     struct LoadedPlugin;
-    [[nodiscard]] bool LoadAllowed(const cabbird::PluginCatalogEntry& entry) const;
-    void PublishSuspended(const cabbird::PluginCatalogEntry& entry);
     bool LoadCatalogEntry(const cabbird::PluginCatalogEntry& entry, std::string* failure = nullptr);
     void LogImpl(
         CabbirdCoreLogLevelV1 level,
@@ -339,6 +341,7 @@ private:
     std::filesystem::path root_;
     std::filesystem::path plugin_directory_;
     std::filesystem::path cache_directory_;
+    bool compatibility_mode_{false};
     std::unique_ptr<PluginCacheOwnerLease> cache_owner_;
     cabbird::CoreMemoryServices memory_services_;
     PluginCallbackBudgets callback_budgets_;
@@ -383,8 +386,6 @@ private:
     std::function<void(std::string_view, std::uint64_t)> queued_callback_canceller_;
     std::function<std::uint32_t(std::function<void()>, std::chrono::milliseconds)> game_stop_invoker_;
     std::function<void(const PluginCallbackEvidence&)> callback_evidence_observer_;
-    PluginLoadPredicate load_predicate_;
-    PluginActivationObserver activation_observer_;
     std::function<void(std::vector<PluginUsageObservation>)> usage_observer_;
     std::unordered_map<std::string, std::chrono::system_clock::time_point> pending_usage_;
     std::chrono::steady_clock::time_point last_usage_observation_{};

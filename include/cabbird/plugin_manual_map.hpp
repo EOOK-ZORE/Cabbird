@@ -35,7 +35,8 @@ public:
     MappedPluginImage(MappedPluginImage&&) = delete;
     MappedPluginImage& operator=(MappedPluginImage&&) = delete;
 
-    [[nodiscard]] static LoadResult Load(const std::filesystem::path& entry_path) noexcept;
+    [[nodiscard]] static LoadResult Load(
+        const std::filesystem::path& entry_path, bool compatibility_mode = false) noexcept;
 
     [[nodiscard]] void* ExportAddress(std::string_view name) const noexcept;
     [[nodiscard]] std::uintptr_t BaseAddress() const noexcept;

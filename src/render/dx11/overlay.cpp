@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "overlay.hpp"
 
 #include <Windows.h>
@@ -304,7 +305,7 @@ void DrawOverlayFrame() {
     // widgets, no demo window, no config UI.
     ImGui::SetNextWindowSize(ImVec2(430.0f, 150.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_FirstUseEver);
-    ImGui::Begin("Cabbird :: overlay");
+    ImGui::Begin(CABBIRD_TEXT("Cabbird :: overlay").c_str());
     if (g_options.show_status_text) {
         ImGui::Text("blank overlay is rendering");
         ImGui::Separator();
@@ -394,14 +395,14 @@ LRESULT CALLBACK DummyWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
 // Creates a hidden window + D3D11 swapchain purely to read the vtable slot.
 bool CaptureSwapChainVtable(void** present_out, void** resize_out) {
-    const wchar_t* class_name = L"CabbirdDummyWindow";
+    const std::wstring class_name = CABBIRD_TEXT(L"CabbirdDummyWindow");
     HINSTANCE instance = GetModuleHandleW(nullptr);
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = &DummyWndProc;
     wc.hInstance = instance;
-    wc.lpszClassName = class_name;
+    wc.lpszClassName = class_name.c_str();
     const ATOM atom = RegisterClassExW(&wc);
     if (atom == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         CABBIRD_LOG_ERROR("dummy: RegisterClassExW failed err=%lu", GetLastError());
@@ -409,11 +410,11 @@ bool CaptureSwapChainVtable(void** present_out, void** resize_out) {
     }
 
     // Never shown: an off-screen window is enough for DXGI to hand out a vtable.
-    HWND hwnd = CreateWindowExW(0, class_name, L"", WS_POPUP, 0, 0, 2, 2, nullptr, nullptr,
+    HWND hwnd = CreateWindowExW(0, class_name.c_str(), L"", WS_POPUP, 0, 0, 2, 2, nullptr, nullptr,
                                 instance, nullptr);
     if (hwnd == nullptr) {
         CABBIRD_LOG_ERROR("dummy: CreateWindowExW failed err=%lu", GetLastError());
-        UnregisterClassW(class_name, instance);
+        UnregisterClassW(class_name.c_str(), instance);
         return false;
     }
 
@@ -442,7 +443,7 @@ bool CaptureSwapChainVtable(void** present_out, void** resize_out) {
         CABBIRD_LOG_ERROR("dummy: D3D11CreateDeviceAndSwapChain failed hr=0x%08lX",
                       static_cast<unsigned long>(hr));
         DestroyWindow(hwnd);
-        UnregisterClassW(class_name, instance);
+        UnregisterClassW(class_name.c_str(), instance);
         return false;
     }
 
@@ -454,7 +455,7 @@ bool CaptureSwapChainVtable(void** present_out, void** resize_out) {
     device->Release();
     swap_chain->Release();
     DestroyWindow(hwnd);
-    UnregisterClassW(class_name, instance);
+    UnregisterClassW(class_name.c_str(), instance);
 
     CABBIRD_LOG_DEBUG("dummy: vtable present=0x%p resize=0x%p feature_level=0x%04X", *present_out,
                   *resize_out, static_cast<unsigned>(level));

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "window.title": "自由飛行",
+    "plugin.description": "依鏡頭方向自由移動，可升降與懸停；穿牆預設開啟，可在設定中關閉；飛行預設關閉，以數字 1 左側的反引號／波浪號鍵切換，並保留開關、速度與快捷鍵設定",
+    "settings.enabled": "啟用",
+    "settings.no-clip": "穿牆",
+    "settings.speed": "飛行速度（公尺／秒）",
+    "settings.hotkey": "切換快捷鍵：{0}",
+    "hotkey.none": "未設定",
+    "hotkey.key": "按鍵 {0}",
+    "hotkey.capture": "請按下快捷鍵…",
+    "hotkey.hint": "退格清除快捷鍵，Esc 取消",
+    "hotkey.error": "無法綁定快捷鍵，可能已被佔用",
+    "log.layout": "自由飛行：鏡頭中繼資料或執行階段不可用",
+    "log.update": "自由飛行：遊戲執行緒準備失敗",
+    "log.motion": "自由飛行：共享移動控制不可用",
+    "log.settings": "自由飛行：已儲存的設定無效，已保留預設值",
+    "log.save": "自由飛行：無法排入設定儲存工作",
+    "log.draw": "自由飛行：視窗回呼失敗",
+    "log.hotkey": "自由飛行：快捷鍵回呼失敗",
+    "log.summon-profile": "自由飛行：坐騎召喚相容資料不可用：{0}",
+    "log.summon-metadata": "自由飛行：飛行坐騎選擇中繼資料與相容資料不符",
+    "log.summon-hook": "自由飛行：無法安裝飛行坐騎自動召喚攔截",
+    "log.summon-ready": "自由飛行：已安裝飛行坐騎自動召喚攔截",
+    "log.summon-callback": "自由飛行：坐騎召喚回呼失敗"
+  }
+}

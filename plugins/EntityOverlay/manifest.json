@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "id": "cabbird.entity-overlay",
   "name": "Entity Overlay",
-  "author": "Cabbird",
+  "author": "Cabbird / CarolBicsi",
   "license": "AGPL-3.0-only",
   "version": "1.0.0",
-  "description": "Draw entity boxes and names from Game-domain snapshots with persisted category, distance, style and window settings.",
+  "description": "Entity boxes, names, distance, health, toughness, shiny kibo, world map markers and a filtered radar list.",
   "entry": "plugin.dll",
   "api": {
     "major": 1,
@@ -33,14 +33,12 @@
       "minVersion": 1
     },
     {
-      "id": "cabbird.unity.overlay",
-      "minVersion": 1,
-      "optional": true
+      "id": "cabbird.unity.entities",
+      "minVersion": 1
     },
     {
-      "id": "cabbird.unity.entities",
-      "minVersion": 1,
-      "optional": true
+      "id": "cabbird.unity.il2cpp",
+      "minVersion": 1
     },
     {
       "id": "cabbird.scheduler",
@@ -49,13 +47,23 @@
     {
       "id": "cabbird.localization",
       "minVersion": 1
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.game-lifecycle",
+      "minVersion": 1
     }
   ],
   "capabilities": [
     "ui",
+    "ui-overlay",
     "configuration",
-    "unity-overlay",
     "unity-entities",
-    "scheduler"
+    "unity-il2cpp",
+    "scheduler",
+    "input"
   ]
 }

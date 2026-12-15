@@ -16,6 +16,7 @@
 #include <set>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 
 namespace cabbird {
 namespace {
@@ -233,6 +234,11 @@ std::filesystem::path MatchingUnityBuildProfilePath(
     return {};
 }
 
+struct UnityBuildProfile::ResolutionEvidence {
+    std::mutex mutex;
+    std::vector<UnityProfileMethodEvidence> methods;
+};
+
 UnityBuildProfile UnityBuildProfile::LoadFromFile(const std::filesystem::path& path,
                                                   std::string* error) {
     return Select(path, {}, error);
@@ -322,6 +328,11 @@ UnityBuildProfile UnityBuildProfile::Select(const std::filesystem::path& path,
                 }
                 profile.entries_.push_back(std::move(parsed));
             }
+            profile.resolution_evidence_ = std::make_shared<ResolutionEvidence>();
+            for (const auto& entry : profile.entries_) {
+                profile.resolution_evidence_->methods.push_back(
+                    {entry.key, false, false, "resolved on demand by the adapter", 0});
+            }
             profile.valid_ = true;
             if (error != nullptr) error->clear();
             return profile;
@@ -352,6 +363,12 @@ std::vector<std::string> UnityBuildProfile::MethodKeys() const {
     return keys;
 }
 
+std::vector<UnityProfileMethodEvidence> UnityBuildProfile::MethodEvidence() const {
+    if (!resolution_evidence_) return {};
+    std::scoped_lock lock(resolution_evidence_->mutex);
+    return resolution_evidence_->methods;
+}
+
 std::vector<unsigned char> UnityBuildProfile::PrologueFor(std::string_view key) const {
     const auto found = std::find_if(entries_.begin(), entries_.end(),
                                     [key](const Entry& entry) { return entry.key == key; });
@@ -360,6 +377,14 @@ std::vector<unsigned char> UnityBuildProfile::PrologueFor(std::string_view key) 
 }
 
 UnityResolvedMethod UnityBuildProfile::Resolve(std::string_view key) const {
+    return ResolveMethod(key, false);
+}
+
+UnityResolvedMethod UnityBuildProfile::ResolveInGame(std::string_view key) const {
+    return ResolveMethod(key, true);
+}
+
+UnityResolvedMethod UnityBuildProfile::ResolveMethod(std::string_view key, bool in_game) const {
     if (!valid_) {
         UnityResolvedMethod result;
         result.how = "profile is not loaded: " + error_;
@@ -376,22 +401,23 @@ UnityResolvedMethod UnityBuildProfile::Resolve(std::string_view key) const {
     EntryView view{found->type_name, found->method_name, found->signature, found->rva,
                    found->prologue, found->parameter_count, found->return_type,
                    found->parameter_types, found->is_static};
-    return ResolveThroughProfile(view, std::wstring(assembly_name_.begin(), assembly_name_.end()));
-}
-
-UnityResolvedMethod UnityBuildProfile::ResolveInGame(std::string_view key) const {
-    const auto found = std::find_if(entries_.begin(), entries_.end(),
-                                    [key](const Entry& entry) { return entry.key == key; });
-    if (!valid_ || found == entries_.end()) return Resolve(key);
-    EntryView view{found->type_name, found->method_name, found->signature, found->rva,
-                   found->prologue, found->parameter_count, found->return_type,
-                   found->parameter_types, found->is_static};
-    auto by_metadata = ResolveThroughMetadata(view, assembly_name_);
-    if (by_metadata.resolved) return by_metadata;
-    auto by_profile = Resolve(key);
-    if (!by_profile.resolved)
-        by_profile.how = "metadata: " + by_metadata.how + "; profile: " + by_profile.how;
-    return by_profile;
+    UnityResolvedMethod result;
+    if (in_game) result = ResolveThroughMetadata(view, assembly_name_);
+    if (!result.resolved) {
+        const std::string metadata_error = std::move(result.how);
+        result = ResolveThroughProfile(view, std::wstring(assembly_name_.begin(), assembly_name_.end()));
+        if (in_game && !result.resolved)
+            result.how = "metadata: " + metadata_error + "; profile: " + result.how;
+    }
+    {
+        std::scoped_lock lock(resolution_evidence_->mutex);
+        auto& evidence = resolution_evidence_->methods[found - entries_.begin()];
+        evidence.bound = result.resolved;
+        evidence.attempted = true;
+        evidence.how = result.how;
+        evidence.address = result.address;
+    }
+    return result;
 }
 
 }  // namespace cabbird

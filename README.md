@@ -6,11 +6,14 @@
 
 **稳定、灵活、开放的《蓝色星原: 旅谣》插件平台**
 
+<a href="https://discord.gg/tfeh8QQ9Vy"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Cabbird Discord" /></a>
+
 <p align="center">
   <a href="docs/user-guide/README.md">用户文档</a> ·
   <a href="docs/developer-guide/README.md">开发者文档</a> ·
   <a href="docs/api-reference/README.md">API 参考</a> ·
-  <a href="docs/user-guide/quickstart.md">快速上手</a>
+  <a href="docs/user-guide/quickstart.md">快速上手</a> ·
+  <a href="https://github.com/CabbirdAP/Kibo">Kibo 奇波</a>
 </p>
 
 <p align="center">
@@ -25,25 +28,9 @@
 
 ---
 
-> [!IMPORTANT]
-> **项目归档公告 / Project Archived**
->
-> 本项目即日起正式停止开发与维护，仓库已转为只读归档状态。
->
-> 本项目最初仅出于个人对底层架构、插件机制及软件工程的技术学习与研究目的而创建，全程开源且未涉及任何商业化或盈利行为。出于对相关软件版权方、运营方及用户协议的尊重，同时也为了避免项目被误用或用于违反第三方服务条款的场景，作者决定即日起终止一切后续开发与版本分发。
->
-> 请勿将本仓库的历史代码用于任何商业用途，或用于违反相关软件用户协议及法律法规的场景。感谢此前所有关注与交流技术实现的开发者。
-
-> [!IMPORTANT]
-> **Notice:** This repository has been permanently archived and is no longer actively maintained.
->
-> This project was created solely for personal technical research and educational purposes regarding software architecture and plugin systems, with no commercial intent. Out of respect for the intellectual property and Terms of Service of relevant rights holders, all development and binary distributions have been discontinued effective immediately.
->
-> Please do not use any historical code in this repository for commercial purposes or in any manner that violates applicable laws or third-party Terms of Service. Thank you for your understanding.
-
 ## ⚠️ 免责声明
 
-> [!NOTE]
+> [!WARNING]
 > Cabbird 是**面向研究、诊断与插件开发**的工具，并非游戏官方支持的产品，使用风险自负，并遵守所在地区的法律法规与游戏的用户协议。
 >
 > 日志、崩溃转储、Profile 数据与诊断包**可能包含敏感信息**，分享前请审查并脱敏。
@@ -54,8 +41,8 @@
 
 ## ✨ 功能介绍
 
-- 🚀 **启动与附加**：启动器通过官方启动器启动游戏后自动附加，进程状态自动刷新。
-- 🪟 **游戏内管理界面**：按 `Insert` 管理插件、诊断与设置，按 `Delete` 隐藏或恢复全部界面；支持中英文、配色与自定义背景，默认使用 Paper。
+- 🚀 **启动与附加**：默认直接启动游戏并自动附加，可关闭此选项以通过官方启动器启动，进程状态自动刷新。
+- 🪟 **游戏内管理界面**：按 `Insert` 管理插件、诊断与设置，按 `Delete` 隐藏或恢复界面，已启用的状态条继续显示；支持中英文、配色与自定义背景，默认使用 Paper。
 - 🔌 **实用内建插件**：坐标、实体透视、传送、移动速度、帧率与全局速度调整、剧情工具、自由飞行、姿态编辑与相机工具等功能按需启用，设置自动保存。
 - 🌐 **第三方插件管理**：添加可信插件源，在游戏内浏览、安装和更新插件，支持停用与热重载。
 - 🧩 **开放插件框架**：提供面向 Unity / IL2CPP 的纯 C ABI v1 SDK，插件无需依赖宿主源码，并可使用网页 API 与 WebSocket 服务。
@@ -70,24 +57,42 @@
 | **玩家坐标** | 显示当前受控玩家的世界坐标 |
 | **状态条** | 显示帧率、1% Low、时间与 CPU/GPU/内存指标，支持六个屏幕位置与独立显示开关 |
 | **实体透视** | 绘制实体方框与名称，支持分类和距离筛选 |
-| **玩家传送** | 将当前受控玩家传送到指定坐标 |
+| **玩家传送** | 坐标、地图光标、任务追踪与标记点传送，支持保存和导入导出点位 |
 | **实体传送** | 将选中的实体移到玩家身边或指定坐标 |
 | **自定义 UID** | 自定义客户端界面上显示的 UID |
-| **倍攻** | 重放当前受控玩家发起的伤害 |
+| **战斗工具** | 能量、隐身、捕捉冷却、怪物行为、杀戮光环（可保留一滴血、保护稀有种）、无限冲刺与奇波擂台（对战 NPC） |
+| **Buff 管理** | 按名称与目标选择原生 Buff，收藏、查看剩余时间并按需停用 |
+| **试用奇波** | 本地奇波试用、属性与因子、皮肤、预设、编队和骑乘 |
+| **外观与角色试用** | 本地衣柜、角色和奇波皮肤、宿舍外观，以及角色试用与等级、突破、星级、品阶 |
+| **特殊宿舍服装** | 小玉与米砂专属宿舍造型、骨骼适配、衣物贴合与分部位实时不透明度 |
+| **奇波家园** | 背包、种子、建筑与奇波资料导出，按规则筛选并确认分批放生结果 |
+| **家园自动化** | 浇水、收获、补种、牧场收取、建筑与中心奖励，石磨按目标或黑白名单加工作物 |
+| **自动购买** | 从家园与尤尼 NPC 商店购买勾选的商品，按库存与保留余额逐项购买 |
+| **简化输出循环** | 法兰塔的普通攻击必定接上追击 |
+| **世界工具** | 自动钓鱼、时间天气、画面控制、星脉恢复、迷雾与常用界面 |
+| **路线捕捉** | 附近、全图、图鉴和记录点模式，捕捉与击杀名单、路线及等待期任务 |
+| **地图标记** | 探索点、奇波蛋与每日宝箱分类，传送和逐个交互 |
+| **探索工具** | 探索进度与十一类明细、自动探索与采集巡回、传送点解锁和小地图目标指引 |
+| **稀有度扫描** | 全地图稀有奇波扫描、分组巡回、去重与符合条件目标捕捉 |
+| **倍攻** | 分别选择自己与两名联机队友的伤害倍攻 |
 | **移动速度** | 调整角色与坐骑的移动速度 |
 | **全局速度** | 缩放全局时间速度 |
+| **角色模型放大** | 放大或缩小当前受控角色的模型，支持滑块、精确输入与方向键步进，可让相机随模型后退以保持屏幕大小 |
 | **帧率解锁** | 解锁帧率上限并关闭垂直同步 |
-| **剧情工具** | 剧情跳过、自动播放与播放速度调整 |
+| **剧情工具** | 剧情、选项与引导处理、任务脱困和已达标奖励领取 |
 | **自由飞行** | 按镜头方向移动，自由升降与悬停 |
-| **无敌模式** | 通过管理页开关应用游戏原生无敌效果，无独立窗口 |
+| **无敌模式** | 启用插件后应用游戏原生无敌效果 |
+| **后台静音** | 游戏窗口不在前台时静音游戏音频，回到前台或停用插件时自动恢复 |
 | **必定暴击** | 调整受控玩家伤害的暴击随机值 |
 | **反虚化** | 镜头贴近或掠过角色时保持模型可见，不再淡出 |
 | **收集物** | 扫描当前大地图目标，逐个传送并执行原生收集交互 |
-| **自动解谜** | 调用原生方法处理解谜触发器、火坛、转盘、兜底、推箱子与拼图，可开启附近修理确认 |
-| **自动拾取** | 按距离与 Action 分类筛选附近目标，执行原生交互 |
+| **奇波放生** | 按规则放生仓库奇波，并导出包裹、家园与奇波数据 |
+| **自动解谜** | 原生解谜、玩法启动与结算、奖励领取和附近修理确认 |
+| **自动拾取** | 按分类拾取物品、砍伐采矿、宝箱、书本与留声 |
 | **更好的动作** | 可视化 3D 骨骼姿态编辑，支持骨骼拖拽、双骨 IK、对称镜像、环绕相机与姿态导入导出 |
 | **相机工具** | 调整额外视距与 FOV、自由相机及场景跟随加载，开发者模式下支持传送到相机位置 |
-| **IL2CPP 导出** | 导出类型、方法与元数据，仅在开发者模式下显示 |
+| **第一人称视角** | 按角色双眼自动定位，保留鼠标转向，可调整眼高、前后偏移与 FOV，控制自身模型显示 |
+| **IL2CPP 导出** | 导出类型、方法、元数据与资源清单，仅在开发者模式下显示 |
 
 ### 🌐 第三方插件
 
@@ -100,7 +105,7 @@
 | **已安装** | 启用、停用、重载或卸载插件 |
 | **第三方插件** | 添加、停用或移除插件源 |
 
-第三方插件默认关闭，运行包不预置插件源。在 **插件 > 第三方插件** 中启用并添加可信的 HTTPS 插件源，配置保存在 `Cabbird\plugin-repositories.json`。详见[配置参考](docs/user-guide/configuration.md#4-plugin-repositoriesjson)。
+新安装默认启用第三方插件目录，并预置 [Cabbird 插件源](https://raw.githubusercontent.com/CabbirdAP/Cabbird/main/pluginmaster.json)，其中包含可安装的插件模板示例。在 **插件 > 第三方插件** 中可以添加、停用或移除 HTTPS 插件源，配置保存在 `Cabbird\plugin-repositories.json`。升级会保留已有配置；旧安装需要手动启用并添加上述直链。详见[配置参考](docs/user-guide/configuration.md#4-plugin-repositoriesjson)。
 
 > [!WARNING]
 > 第三方插件是运行在游戏进程中的原生 DLL。插件列表和插件包目前没有发布者签名；包结构与兼容性校验不能证明插件本身安全。只安装你信任的来源和作者提供的插件。
@@ -114,7 +119,7 @@
 2. 确认游戏已退出，点 **启动并附加**。启动器会启动官方 `launcher.exe`，等待新游戏进程并加载 Core，进程状态自动刷新。
 3. 正常进入游戏，按 `Insert` 打开管理界面。
 4. 在 **插件 > 已安装** 中选中并启用插件；第三方插件从 **可用** 安装，再回到 **已安装** 启用。
-5. 按 `Delete` 可隐藏全部 Cabbird 界面，再按一次恢复，插件功能继续运行。
+5. 按 `Delete` 可隐藏 Cabbird 窗口和普通叠加层，再按一次恢复，插件功能继续运行，已启用的状态条继续显示。
 
 安装布局与更新步骤见[安装与部署](docs/user-guide/installation.md)。
 
@@ -143,7 +148,7 @@
 
 - **按 `Insert` 没反应？** 在启动器 **设置 > 启动设置** 修改主窗口快捷键；若用 `Delete` 隐藏过全部界面，再按一次恢复。
 - **找不到 IL2CPP 导出？** 在游戏内 **设置 > 高级** 开启开发者模式。
-- **“可用”里没有插件？** 到 **插件 > 第三方插件** 启用并添加可信插件源，再刷新目录。
+- **“可用”里没有插件？** 到 **插件 > 第三方插件** 检查总开关和源地址，再刷新目录；源尚未收录插件时列表也会为空。
 - **插件加载失败？** 确认插件目录包含 `manifest.json` 和 `plugin.dll`；游戏更新后，依赖的 Profile 或服务可能需要重新适配，可在 **诊断** 中查看原因。
 - **日志在哪？** 运行包的 `Cabbird\logs\cabbird-runtime.jsonl` 记录宿主与插件日志，`Cabbird\cabbird-platform.log` 记录界面与渲染问题。
 
@@ -156,9 +161,9 @@
 
 仓库 [`examples/`](examples/README.md) 提供四个独立 SDK 示例：C 界面插件、Tick 计数、配置持久化和 Unity 实体检查。插件还可使用[本机网页 API](docs/api-reference/web.md)与 [WebSocket](docs/api-reference/websocket.md)连接外部界面。
 
-## ❤️ 鸣谢
+新插件可以从 [CabbirdPluginTemplate](https://github.com/CabbirdAP/CabbirdPluginTemplate) 的 **Use this template** 创建独立仓库，模板包含 SDK 构建、本地化与发布流程。
 
-运行时或分发包使用以下开源组件，许可证全文见 [`NOTICE`](NOTICE) 与 `third_party/licenses/`：
+## ❤️ 鸣谢
 
 - [Dear ImGui](https://github.com/ocornut/imgui) — 内嵌图形界面
 - [MinHook](https://github.com/TsudaKageyu/minhook)（含 Hacker Disassembler Engine 32/64）— 函数 hook 与指令长度解码

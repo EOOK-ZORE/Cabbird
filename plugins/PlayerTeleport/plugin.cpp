@@ -1,8 +1,14 @@
 #include "cabbird/plugin_support/spatial.hpp"
-#include "cabbird/sdk/profile.hpp"
+#include "cabbird/plugin_support/feature_hotkeys.hpp"
+#include "cabbird/sdk/services/game_lifecycle.h"
 #include "cabbird/sdk/services/player_motion.h"
+#include "cabbird/sdk/profile.hpp"
+#include "map_runtime.hpp"
+#include "saved_points.hpp"
+#include "tracked_access.hpp"
 
 #include <Windows.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -16,19 +22,29 @@ struct Settings {
     // Whether the game is asked to take the player to another map when the
     // traced task stands in one.
     int crossMap{1};
+    int snapGround{}, closeMap{1};
+    std::uint32_t mapKey{}, pointPage{};
+    std::string pointFile{"teleport-points.json"};
+    std::string pointFilter;
     std::array<double, 3> position{}, rotation{};
     std::uint32_t page{}, pageSize{8}, trackedKey{}, tracedKey{}, sideKey{};
     float width{600}, height{670};
     bool operator==(const Settings&) const = default;
 };
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings, relative, setRotation, trackRoles, crossMap,
+                                                snapGround, closeMap, mapKey, pointFile, pointFilter, pointPage,
                                                 position, rotation, page, pageSize, trackedKey, tracedKey, sideKey,
                                                 width, height)
 Json Schema() {
-    return ObjectSchema({{"relative", ToggleSchema()},
+    auto schema = ObjectSchema({{"relative", ToggleSchema()},
                          {"setRotation", ToggleSchema()},
                          {"trackRoles", ToggleSchema()},
                          {"crossMap", ToggleSchema()},
+                         {"snapGround", ToggleSchema()}, {"closeMap", ToggleSchema()},
+                         {"mapKey", {{"type", "integer"}, {"minimum", 0}, {"maximum", 255}}},
+                         {"pointFile", {{"type", "string"}, {"minLength", 1}, {"maxLength", 240}}},
+                         {"pointFilter", {{"type", "string"}, {"maxLength", 160}}},
+                         {"pointPage", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10000}}},
                          {"position", ArraySchema(3, NumberSchema(-1e6, 1e6))},
                          {"rotation", ArraySchema(3, NumberSchema(-1e6, 1e6))},
                          {"page", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000000}}},
@@ -38,16 +54,24 @@ Json Schema() {
                          {"sideKey", {{"type", "integer"}, {"minimum", 0}, {"maximum", 255}}},
                          {"width", NumberSchema(100, 8192)},
                          {"height", NumberSchema(100, 8192)}});
+    // Existing version-2 documents predate the new optional settings.
+    auto& required = schema["required"];
+    for (const auto* key : {"snapGround", "closeMap", "mapKey", "pointFile", "pointFilter", "pointPage"})
+        std::erase_if(required.get_ref<Json::array_t&>(), [&](const auto& value) { return value == key; });
+    return schema;
 }
 bool Valid(const Settings& s) {
     return Toggle(s.relative) && Toggle(s.setRotation) && Toggle(s.trackRoles) &&
-           Toggle(s.crossMap) &&
+           Toggle(s.crossMap) && Toggle(s.snapGround) && Toggle(s.closeMap) && s.mapKey <= 255 &&
+           !s.pointFile.empty() && s.pointFile.size() <= 240 && s.pointFilter.size() <= 160 && s.pointPage <= 10000 &&
            InRange(s.position, -1e6, 1e6) && InRange(s.rotation, -1e6, 1e6) && s.page <= 1000000 &&
            s.pageSize >= 1 && s.pageSize <= 64 && Range(s.width, 100, 8192) && Range(s.height, 100, 8192) &&
            s.trackedKey <= 255 && s.tracedKey <= 255 && s.sideKey <= 255;
 }
 struct Intent {
     bool controlled{};
+    bool ground{}, closeMap{};
+    std::int32_t pointScene{};
     EntityMove move;
 };
 struct Model {
@@ -73,24 +97,55 @@ struct MapMark {
     std::array<double, 3> position{};
     std::string notes;
 };
+enum class PointFileOperation { Import, Export, OpenDirectory };
+struct PointFileRequest {
+    PointFileOperation operation{};
+    std::string file;
+    std::shared_ptr<const player_teleport::SavedPoints::List> points;
+};
 struct Context {
     explicit Context(const CabbirdHostApiV1* host) : text(host) {}
     cabbird::sdk::Localizer text;
     ConfigStore config;
+    FeatureHotkeys hotkeys;
+    const CabbirdGameLifecycleServiceV1* lifecycle{};
+    CabbirdGenerationHandleV1 cleanup{};
     const CabbirdCoreServiceV1* core{};
     const CabbirdUiServiceV1* ui{};
     const CabbirdUnityPlayerServiceV1* player{};
     const CabbirdUnityPlayerTeleportServiceV1* teleport{};
     const CabbirdUnityEntitiesServiceV1* entities{};
     const CabbirdUnityTransformServiceV1* transforms{};
-    const CabbirdIl2CppServiceV1* il2cpp{};
-    const CabbirdInputServiceV1* input{};
+    const CabbirdIl2CppServiceV2* mapIl2cpp{};
     const CabbirdUnityPlayerMotionServiceV1* motion{};
-    Settings settings;
+    const CabbirdStorageServiceV1* storage{};
+    const CabbirdSchedulerServiceV1* scheduler{};
+    player_teleport::SavedPoints savedPoints;
+    player_teleport::MapRuntime mapRuntime; // Game domain only.
+    std::string stateDirectory;
+    std::array<char, 161> pointName{};
+    std::array<char, 241> pointFile{};
+    std::array<char, 161> pointFilter{};
+    std::atomic<std::shared_ptr<const std::string>> savePointName, extraError;
+    std::atomic<std::shared_ptr<const player_teleport::SavedPoint>> savedTeleport;
+    std::atomic_bool mapTeleport{}, mapClose{true}, fileBusy{};
+    std::atomic_bool groundEnabled{}, crossMapEnabled{true};
+    std::mutex fileMutex;
+    std::optional<PointFileRequest> fileRequest;
+    std::optional<EntityMove> groundMove;
+    std::array<double, 3> groundReturn{};
+    std::array<double, 3> groundHold{};
+    bool groundKnownHeight{true};
+    float groundSearchHeight{200};
+    std::optional<std::int32_t> collisionMask;
+    std::string groundProfileError;
+    double groundRemaining{}, groundPoll{};
+    bool closeMapOnLand{};
+    std::mutex settingsMutex;
+    Settings settings, effective;
+    std::atomic_bool readPositionRequested{}, coordinateTeleportRequested{};
     std::atomic_bool tracking{}, rescan{}, busy{};
     std::atomic_bool readTracked{}, teleportTracked{}, hotkeyTeleport{};
-    // 0 = not capturing, 1 = the tracked target key, 2 = the traced task target key.
-    std::atomic<std::uint32_t> captureSlot{};
     // Manual map markers: read on demand, then teleport by index (position captured on the UI thread).
     std::atomic_bool readMarks{};
     std::atomic_bool readTracedTarget{}, readSideTarget{};
@@ -166,9 +221,7 @@ struct Context {
     std::atomic<std::int32_t> sideTargetTask{};
     std::atomic<double> sideTargetX{}, sideTargetY{}, sideTargetZ{};
     std::atomic_bool teleportSideTarget{}, hotkeySideTarget{}, pendingSideTarget{};
-    std::mutex hotkeyMutex;
-    CabbirdGenerationHandleV1 trackedHotkey{}, tracedHotkey{}, sideHotkey{}, motionHold{};
-    CabbirdInputSnapshotV1 captured{sizeof(CabbirdInputSnapshotV1)};
+    CabbirdGenerationHandleV1 motionHold{};
     double holdRemaining{};
     std::atomic<std::shared_ptr<const Intent>> intent;
     std::atomic<std::shared_ptr<const Model>> model;
@@ -179,7 +232,6 @@ struct Context {
     std::optional<EntityMove> controlled;
     std::uint32_t baselineSequence{};
     std::uint32_t pollFailure{};
-    std::uint32_t dictionaryStride{}, dictionaryValueOffset{};
     std::uint64_t readGeneration{};
     double scanRemaining{}, scanStep{}, trackingElapsed{};
     std::uint64_t scene{};
@@ -193,112 +245,51 @@ void LogInfo(Context& c, std::string_view message) {
     if (c.core && c.core->log)
         c.core->log(c.core->user, CABBIRD_CORE_LOG_LEVEL_V1_INFO, StringView(message));
 }
+void PublishEffectiveLocked(Context& c) noexcept {
+    c.tracking.store(c.effective.trackRoles != 0);
+    c.groundEnabled.store(c.effective.snapGround != 0);
+    c.mapClose.store(c.effective.closeMap != 0);
+    c.crossMapEnabled.store(c.effective.crossMap != 0);
+}
+void SaveSettingsLocked(Context& c) {
+    if (!c.config.Queue(Json(c.settings)))
+        LogFailure(c,c.text.Text("error.save","Could not save player teleport settings"));
+}
+void SetToggle(Context& c, int Settings::* member, bool value, bool transient) {
+    std::scoped_lock lock(c.settingsMutex);
+    c.effective.*member = value ? 1 : 0;
+    PublishEffectiveLocked(c);
+    if (!transient && c.settings.*member != (value ? 1 : 0)) {
+        c.settings.*member = value ? 1 : 0;
+        SaveSettingsLocked(c);
+    }
+}
+// Draw owns settingsMutex while editing its controls.
+void DrawToggle(Context& c, const char* key, const char* english, int Settings::* member) {
+    int value = c.settings.*member;
+    if (c.ui->checkbox(c.ui->user,StringView(c.text.Text(key,english)),&value)) {
+        c.settings.*member = c.effective.*member = value;
+        PublishEffectiveLocked(c);
+    }
+}
+Settings IntentSettingsLocked(Context& c) {
+    auto value = c.settings;
+    value.relative = c.effective.relative;
+    value.setRotation = c.effective.setRotation;
+    value.snapGround = c.effective.snapGround;
+    return value;
+}
+void ExtraFailure(Context& c, std::string message) {
+    LogFailure(c, message);
+    c.extraError.store(std::make_shared<const std::string>(std::move(message)));
+}
 bool TrackedPositionReady(const TrackedTarget& target) noexcept {
     return target.status == TrackedTarget::Status::Tracking &&
            std::isfinite(target.position[0]) && std::isfinite(target.position[1]) &&
            std::isfinite(target.position[2]) &&
            (target.position[0] != 0.0 || target.position[1] != 0.0 || target.position[2] != 0.0);
 }
-bool KeyDown(const CabbirdInputSnapshotV1& snapshot, std::uint32_t vk) noexcept {
-    return vk < 256 && (snapshot.keys[vk / 8] & (1U << (vk % 8))) != 0;
-}
-std::string VirtualKeyName(Context& c, std::uint32_t key) {
-    if (key == 0)
-        return c.text.Text("hotkey.unbound", "Unassigned");
-    if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9'))
-        return std::string(1, static_cast<char>(key));
-    const UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX);
-    const LONG parameter =
-        static_cast<LONG>(((scan & 0xFFU) << 16U) | ((scan & 0xFF00U) ? (1U << 24U) : 0U));
-    wchar_t name[64]{};
-    if (GetKeyNameTextW(parameter, name, static_cast<int>(sizeof(name) / sizeof(name[0]))) > 0) {
-        char bytes[256]{};
-        if (WideCharToMultiByte(CP_UTF8, 0, name, -1, bytes, sizeof(bytes), nullptr, nullptr) > 1)
-            return bytes;
-    }
-    return Format(c.text, "hotkey.key", "Key {0}", {std::to_string(key)});
-}
-void CABBIRD_CALL OnTrackedHotkey(void* raw, CabbirdGenerationHandleV1 handle,
-                                 const CabbirdInputSnapshotV1*) noexcept {
-    auto& c = *static_cast<Context*>(raw);
-    try {
-        if (c.captureSlot.load(std::memory_order_relaxed) != 0)
-            return;
-        {
-            std::scoped_lock lock(c.hotkeyMutex);
-            if (handle.id == 0 || handle.id != c.trackedHotkey.id)
-                return;
-        }
-        c.hotkeyTeleport.store(true, std::memory_order_release);
-    } catch (...) {
-    }
-}
-void CABBIRD_CALL OnTracedHotkey(void* raw, CabbirdGenerationHandleV1 handle,
-                                 const CabbirdInputSnapshotV1*) noexcept {
-    auto& c = *static_cast<Context*>(raw);
-    try {
-        if (c.captureSlot.load(std::memory_order_relaxed) != 0)
-            return;
-        {
-            std::scoped_lock lock(c.hotkeyMutex);
-            if (handle.id == 0 || handle.id != c.tracedHotkey.id)
-                return;
-        }
-        c.hotkeyTracedTarget.store(true, std::memory_order_release);
-    } catch (...) {
-    }
-}
-void CABBIRD_CALL OnSideHotkey(void* raw, CabbirdGenerationHandleV1 handle,
-                               const CabbirdInputSnapshotV1*) noexcept {
-    auto& c = *static_cast<Context*>(raw);
-    try {
-        if (c.captureSlot.load(std::memory_order_relaxed) != 0)
-            return;
-        {
-            std::scoped_lock lock(c.hotkeyMutex);
-            if (handle.id == 0 || handle.id != c.sideHotkey.id)
-                return;
-        }
-        c.hotkeySideTarget.store(true, std::memory_order_release);
-    } catch (...) {
-    }
-}
-// Slot 1 is the tracked object, 2 the main-line task target, 3 a side task target.
-CabbirdStatusV1 BindHotkey(Context& c, std::uint32_t slot, std::uint32_t key) {
-    if (!c.input || !c.input->register_hotkey || !c.input->release_hotkey)
-        return cabbird::sdk::Ok();
-    CabbirdGenerationHandleV1 next{};
-    if (key != 0) {
-        const char* suffix = slot == 3 ? "side." : slot == 2 ? "traced." : "tracked.";
-        const std::string id = std::string("player-teleport.") + suffix + std::to_string(key);
-        CabbirdHotkeySpecV1 spec{sizeof(spec)};
-        spec.id = StringView(id);
-        spec.virtual_key = key;
-        spec.flags = CABBIRD_HOTKEY_V1_ALLOW_EXTRA_MODIFIERS;
-        const auto callback = slot == 3 ? OnSideHotkey : slot == 2 ? OnTracedHotkey : OnTrackedHotkey;
-        const auto status = c.input->register_hotkey(c.input->user, &spec, callback, &c, &next);
-        if (!Succeeded(status))
-            return status;
-    }
-    std::scoped_lock lock(c.hotkeyMutex);
-    auto& current = slot == 3 ? c.sideHotkey : slot == 2 ? c.tracedHotkey : c.trackedHotkey;
-    if (current.id != 0) {
-        const auto status = c.input->release_hotkey(c.input->user, current);
-        if (!Succeeded(status) && status.code != CABBIRD_STATUS_V1_NOT_FOUND) {
-            if (next.id != 0)
-                static_cast<void>(c.input->release_hotkey(c.input->user, next));
-            return status;
-        }
-    }
-    current = next;
-    if (slot == 3)
-        c.settings.sideKey = key;
-    else if (slot == 2)
-        c.settings.tracedKey = key;
-    else
-        c.settings.trackedKey = key;
-    return cabbird::sdk::Ok();
-}void ReleaseMotionHold(Context& c) {
+void ReleaseMotionHold(Context& c) {
     if (!c.motion || c.motionHold.id == 0) {
         c.motionHold = {};
         c.holdRemaining = 0;
@@ -312,10 +303,10 @@ CabbirdStatusV1 BindHotkey(Context& c, std::uint32_t slot, std::uint32_t key) {
     c.motionHold = {};
     c.holdRemaining = 0;
 }
-void BeginMotionHold(Context& c, const CabbirdUnityPlayerSnapshotV1& player) {
+bool BeginMotionHold(Context& c, const CabbirdUnityPlayerSnapshotV1& player) {
     if (!c.motion || !c.motion->acquire) {
         LogFailure(c, c.text.Text("error.hold_unavailable", "Player movement hold is unavailable"));
-        return;
+        return false;
     }
     ReleaseMotionHold(c);
     CabbirdUnityPlayerMotionRequestV1 request{sizeof(request)};
@@ -326,10 +317,11 @@ void BeginMotionHold(Context& c, const CabbirdUnityPlayerSnapshotV1& player) {
     if (!Succeeded(status)) {
         LogFailure(c, Format(c.text, "error.hold", "Could not hold the player in place (status {0})",
                              {std::to_string(status.code)}));
-        return;
+        return false;
     }
     c.motionHold = handle;
     c.holdRemaining = 5.0;
+    return true;
 }
 void ReportMoveFailure(Context& c, MoveState state) {
     std::string message;
@@ -358,14 +350,16 @@ void Queue(Context& c, const Model& model, std::uint64_t entity, bool controlled
     if (!c.busy.compare_exchange_strong(expected, true))
         return;
     auto intent = std::make_shared<Intent>();
+    const auto settings = IntentSettingsLocked(c);
     intent->controlled = controlled;
+    intent->ground = controlled && settings.snapGround != 0;
     intent->move.entity = entity;
     intent->move.scene = model.player.generation;
     intent->move.player = model.player.entity_id;
-    intent->move.kind = c.settings.relative ? MoveKind::Relative : MoveKind::Absolute;
-    intent->move.position = c.settings.position;
-    intent->move.setRotation = c.settings.setRotation != 0;
-    intent->move.rotation = c.settings.rotation;
+    intent->move.kind = settings.relative ? MoveKind::Relative : MoveKind::Absolute;
+    intent->move.position = settings.position;
+    intent->move.setRotation = settings.setRotation != 0;
+    intent->move.rotation = settings.rotation;
     if (!controlled)
         intent->move.identity = model.identities->at(entity);
     c.intent.store(std::move(intent));
@@ -396,6 +390,66 @@ void StartTrackedTeleport(Context& c, const CabbirdUnityPlayerSnapshotV1& player
     if (!c.busy.load(std::memory_order_relaxed))
         ReleaseMotionHold(c);
 }
+enum class MapOperation { Cursor, Ground, CurrentWorld, Close };
+struct MapCall {
+    Context& owner;
+    MapOperation operation{};
+    std::array<double, 3> position{};
+    std::int32_t world{};
+    bool found{};
+    std::string error;
+    bool knownHeight{true}, requireCollision{true}, immediate{true}, prepareHold{};
+    float searchHeight{200};
+    std::array<double, 3> hold{};
+};
+CabbirdStatusV1 CABBIRD_CALL MapCallback(void* raw, const CabbirdIl2CppApiV2* api) noexcept {
+    auto& call = *static_cast<MapCall*>(raw);
+    try {
+        if (!player_teleport::MetadataApiAvailable(api)) {
+            call.error = "Map reflection or value-layout metadata is unavailable";
+            return Status(CABBIRD_STATUS_V1_UNAVAILABLE);
+        }
+        const cabbird::sdk::il2cpp::Context runtime(api->v1);
+        const player_teleport::Managed managed(runtime, *api);
+        auto& map = call.owner.mapRuntime;
+        if (call.operation == MapOperation::Cursor) {
+            const auto p = map.Cursor(managed, call.searchHeight);
+            call.position = {p.x, p.y, p.z};
+            call.world = map.CurrentWorld(managed);
+        } else if (call.operation == MapOperation::Ground) {
+            if (!call.owner.collisionMask) {
+                call.error = call.owner.groundProfileError;
+                return Status(CABBIRD_STATUS_V1_UNAVAILABLE);
+            }
+            player_teleport::Vec3 result{};
+            const player_teleport::Vec3 target{static_cast<float>(call.position[0]), static_cast<float>(call.position[1]),
+                static_cast<float>(call.position[2])};
+            call.found = map.Ground(managed, target,
+                {call.knownHeight, call.requireCollision, call.immediate, call.searchHeight, *call.owner.collisionMask}, result);
+            if (call.found) call.position = {result.x, result.y, result.z};
+            else if (call.prepareHold) {
+                const auto hold = map.GroundHold(managed, target, call.knownHeight, call.searchHeight);
+                call.hold = {hold.x, hold.y, hold.z};
+            }
+        } else if (call.operation == MapOperation::Close) {
+            map.CloseMap(managed);
+        } else call.world = map.CurrentWorld(managed);
+        return cabbird::sdk::Ok();
+    } catch (const std::exception& error) {
+        try { call.error = error.what(); } catch (...) {}
+    } catch (...) { try { call.error = "Map metadata call failed"; } catch (...) {} }
+    return Status(CABBIRD_STATUS_V1_UNAVAILABLE);
+}
+bool CallMap(MapCall& call) {
+    auto& c = call.owner;
+    if (!c.mapIl2cpp || !c.mapIl2cpp->with_runtime_v2) {
+        call.error = "Map metadata service is unavailable";
+        return false;
+    }
+    const auto status = c.mapIl2cpp->with_runtime_v2(c.mapIl2cpp->user, MapCallback, &call);
+    if (!Succeeded(status) && call.error.empty()) call.error = "Map metadata call is unavailable";
+    return Succeeded(status);
+}
 void PollControlled(Context& c, const CabbirdUnityPlayerSnapshotV1& player) {
     if (!c.controlled)
         return;
@@ -403,6 +457,8 @@ void PollControlled(Context& c, const CabbirdUnityPlayerSnapshotV1& player) {
         player.entity_id != c.controlled->entity) {
         ReleaseMotionHold(c);
         c.controlled.reset();
+        c.groundMove.reset();
+        c.closeMapOnLand = false;
         c.busy.store(false);
         return;
     }
@@ -423,21 +479,24 @@ void PollControlled(Context& c, const CabbirdUnityPlayerSnapshotV1& player) {
         return;
     if (result.result_code == CABBIRD_UNITY_PLAYER_WRITE_V1_RESULT_PENDING)
         return;
-    const bool landed =
-        std::equal(c.controlled->position.begin(), c.controlled->position.end(), result.applied_position);
-    const bool refusedButApplied = result.result_code == CABBIRD_UNITY_PLAYER_WRITE_V1_RESULT_REFUSED &&
-                                   landed && result.position_error <= 1.0f;
-    if (result.result_code != CABBIRD_UNITY_PLAYER_WRITE_V1_RESULT_OK && !refusedButApplied) {
+    if (result.result_code != CABBIRD_UNITY_PLAYER_WRITE_V1_RESULT_OK) {
         LogFailure(c, Format(c.text, "error.result",
                              "Player teleport failed (result {0}, request {1}, offset {2} m)",
                              {std::to_string(result.result_code), std::to_string(result.request_sequence),
                               Number(result.position_error)}));
         ReleaseMotionHold(c);
-    } else if (c.motionHold.id != 0) {
+        c.groundMove.reset();
+        c.closeMapOnLand = false;
+    } else if (c.motionHold.id != 0 && !c.groundMove) {
         c.holdRemaining = std::min(c.holdRemaining, 0.5);
     }
+    if (!c.groundMove && c.closeMapOnLand) {
+        c.closeMapOnLand = false;
+        MapCall close{c, MapOperation::Close};
+        if (!CallMap(close)) LogFailure(c, close.error);
+    }
     c.controlled.reset();
-    c.busy.store(false);
+    c.busy.store(c.groundMove.has_value());
 }
 void ApplyControlled(Context& c, const EntityMove& move, const CabbirdUnityPlayerSnapshotV1& player) {
     if (!c.teleport) {
@@ -476,9 +535,265 @@ void ApplyControlled(Context& c, const EntityMove& move, const CabbirdUnityPlaye
     c.controlled = move;
     c.pollFailure = 0;
 }
+
+void StartExtraMove(Context& c, EntityMove move, const CabbirdUnityPlayerSnapshotV1& player,
+                    bool ground, bool close_map, bool known_height = true, float search_height = 200) {
+    if (move.kind == MoveKind::Relative)
+        for (std::size_t i = 0; i < 3; ++i) move.position[i] += player.position[i];
+    move.kind = MoveKind::Absolute;
+    if (!ValidVector(move.position.data())) {
+        ExtraFailure(c, c.text.Text("result.invalid", "Coordinates must be finite and within +/-1e6"));
+        c.busy.store(false);
+        return;
+    }
+    c.extraError.store({});
+    c.closeMapOnLand = close_map;
+    if (ground) {
+        if (std::abs(move.position[1]) > 5000) {
+            known_height = false;
+            move.position[1] = player.position[1];
+        }
+        MapCall sample{c, MapOperation::Ground, move.position};
+        sample.knownHeight = known_height;
+        sample.searchHeight = search_height;
+        sample.prepareHold = true;
+        if (!CallMap(sample)) {
+            ExtraFailure(c, sample.error);
+            c.closeMapOnLand = false;
+            c.busy.store(false);
+            return;
+        }
+        const bool held = BeginMotionHold(c, player);
+        if (!sample.found && !held) {
+            ExtraFailure(c, c.text.Text("error.hold_unavailable", "Player movement hold is unavailable"));
+            c.closeMapOnLand = false;
+            c.busy.store(false);
+            return;
+        }
+        if (sample.found) move.position = sample.position;
+        else {
+            // Kibo keeps the destination loaded for up to 3.5 s before sampling again.
+            c.groundMove = move;
+            c.groundKnownHeight = known_height;
+            c.groundSearchHeight = search_height;
+            c.groundHold = sample.hold;
+            std::copy(player.position, player.position + 3, c.groundReturn.begin());
+            c.groundRemaining = 3.5;
+            c.groundPoll = 0;
+            move.position = c.groundHold;
+        }
+    }
+    ApplyControlled(c, move, player);
+    if (!c.controlled) {
+        c.groundMove.reset();
+        c.closeMapOnLand = false;
+        ReleaseMotionHold(c);
+    }
+}
+
+void UpdateExtras(Context& c, const CabbirdUnityPlayerSnapshotV1& player, double delta) {
+    const bool live = PlayerValid(player);
+    if (const auto name = c.savePointName.exchange({})) {
+        if (live) {
+            MapCall world{c, MapOperation::CurrentWorld};
+            if (CallMap(world)) {
+                try {
+                    c.savedPoints.Merge({{*name, {player.position[0], player.position[1], player.position[2]}, world.world}});
+                    c.extraError.store({});
+                } catch (const std::exception& e) { ExtraFailure(c, e.what()); }
+            } else ExtraFailure(c, world.error);
+        } else ExtraFailure(c, c.text.Text("error.no_player", "A controlled player is required"));
+    }
+    if (c.groundMove) {
+        c.groundRemaining -= std::max(0.0, delta);
+        c.groundPoll -= std::max(0.0, delta);
+        if (!live || player.generation != c.groundMove->scene || player.entity_id != c.groundMove->entity) {
+            c.groundMove.reset();
+            c.closeMapOnLand = false;
+            ReleaseMotionHold(c);
+            c.busy.store(c.controlled.has_value());
+        } else if (!c.controlled && c.groundPoll <= 0) {
+            c.groundPoll = .1;
+            MapCall sample{c, MapOperation::Ground, c.groundMove->position};
+            sample.knownHeight = c.groundKnownHeight;
+            sample.searchHeight = c.groundSearchHeight;
+            sample.immediate = false;
+            sample.requireCollision = c.groundRemaining > 0;
+            if (!sample.requireCollision && !sample.knownHeight) sample.position[1] = c.groundHold[1];
+            const bool resolved = CallMap(sample);
+            if (sample.found || !resolved || c.groundRemaining <= 0) {
+                auto move = *c.groundMove;
+                c.groundMove.reset();
+                if (resolved && sample.found) move.position = sample.position;
+                else {
+                    move.position = c.groundReturn;
+                    c.closeMapOnLand = false;
+                    ExtraFailure(c, resolved ? c.text.Text("error.ground", "Ground was not loaded at the destination")
+                                             : sample.error);
+                }
+                ApplyControlled(c, move, player);
+                if (!c.controlled) ReleaseMotionHold(c);
+            }
+        }
+    }
+    if (const auto saved = c.savedTeleport.exchange({})) {
+        if (live && !c.busy.load() && c.teleport) {
+            MapCall world{c, MapOperation::CurrentWorld};
+            if (saved->scene != 0 && (!CallMap(world) || world.world != saved->scene)) {
+                ExtraFailure(c, c.text.Text("error.point-map", "This point belongs to another map"));
+            } else {
+                c.busy.store(true);
+                EntityMove move;
+                move.entity = player.entity_id;
+                move.player = player.entity_id;
+                move.scene = player.generation;
+                move.kind = MoveKind::Absolute;
+                move.position = saved->position;
+                StartExtraMove(c, move, player, c.groundEnabled.load(), false);
+            }
+        }
+    }
+    if (c.mapTeleport.exchange(false) && live && !c.busy.load() && c.teleport) {
+        MapCall cursor{c, MapOperation::Cursor};
+        if (CallMap(cursor)) {
+            c.busy.store(true);
+            EntityMove move;
+            move.entity = player.entity_id;
+            move.player = player.entity_id;
+            move.scene = player.generation;
+            move.kind = MoveKind::Absolute;
+            move.position = cursor.position;
+            move.position[1] = player.position[1];
+            StartExtraMove(c, move, player, true, c.mapClose.load(), false, cursor.searchHeight);
+        } else ExtraFailure(c, cursor.error);
+    }
+}
+
+void CABBIRD_CALL PointFileTask(void* raw, CabbirdGenerationHandleV1) noexcept {
+    auto& c = *static_cast<Context*>(raw);
+    try {
+        std::optional<PointFileRequest> request;
+        { std::scoped_lock lock(c.fileMutex); request = std::exchange(c.fileRequest, {}); }
+        if (request) {
+            if (request->operation == PointFileOperation::OpenDirectory) {
+                const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                    c.stateDirectory.data(), static_cast<int>(c.stateDirectory.size()), nullptr, 0);
+                if (!size) throw std::runtime_error("Point directory is unavailable");
+                std::wstring path(size, L'\0');
+                MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, c.stateDirectory.data(),
+                    static_cast<int>(c.stateDirectory.size()), path.data(), size);
+                if (reinterpret_cast<std::intptr_t>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr,
+                                                                SW_SHOWNORMAL)) <= 32)
+                    throw std::runtime_error("Could not open the point directory");
+            } else if (request->operation == PointFileOperation::Export) {
+                const auto document = Json{{"name", "Cabbird"}, {"points", *request->points}}.dump(2);
+                if (!Succeeded(c.storage->write_atomic(c.storage->user, StringView(request->file),
+                    {reinterpret_cast<const std::uint8_t*>(document.data()), document.size()})))
+                    throw std::runtime_error("Could not export the relative point file");
+            } else {
+                std::size_t size{};
+                const auto query = c.storage->read(c.storage->user, StringView(request->file), {nullptr, 0}, &size);
+                if (!Succeeded(query)) throw std::runtime_error("Could not open the relative point file");
+                if (size == 0 || size > 4 * 1024 * 1024) throw std::runtime_error("Point file must contain 1 byte to 4 MiB");
+                std::string text(size, '\0');
+                if (!Succeeded(c.storage->read(c.storage->user, StringView(request->file),
+                    {reinterpret_cast<std::uint8_t*>(text.data()), text.size()}, &size)) || size > text.size())
+                    throw std::runtime_error("Could not read the complete point file");
+                text.resize(size);
+                auto name = request->file.substr(request->file.find_last_of("/\\") + 1);
+                if (const auto dot = name.rfind('.'); dot != std::string::npos) name.resize(dot);
+                c.savedPoints.Merge(player_teleport::ParsePoints(std::move(text), name));
+            }
+            c.extraError.store({});
+        }
+    } catch (const std::exception& e) { try { ExtraFailure(c, e.what()); } catch (...) {} }
+      catch (...) { try { ExtraFailure(c, "Point file operation failed"); } catch (...) {} }
+    c.fileBusy.store(false);
+}
+void QueuePointFile(Context& c, PointFileOperation operation) {
+    bool expected = false;
+    if (!c.scheduler || !c.scheduler->schedule || !c.storage ||
+        !c.fileBusy.compare_exchange_strong(expected, true)) return;
+    {
+        std::scoped_lock lock(c.fileMutex);
+        c.fileRequest = PointFileRequest{operation, c.settings.pointFile, c.savedPoints.Snapshot()};
+    }
+    CabbirdGenerationHandleV1 task{};
+    if (!Succeeded(c.scheduler->schedule(c.scheduler->user, 0, PointFileTask, &c, &task))) {
+        c.fileBusy.store(false);
+        ExtraFailure(c, c.text.Text("error.file-task", "Could not schedule the point file operation"));
+    }
+}
+
+CabbirdStatusV1 BindFeatureHotkeys(Context& c, const CabbirdHostApiV1* host) {
+    const auto toggle = [&c](const char* id,const char* key,const char* english,int Settings::* member) {
+        return FeatureHotkeys::Entry{id,key,english,
+            [&c,member]{ std::scoped_lock lock(c.settingsMutex); return c.settings.*member != 0; },
+            [&c,member](bool value,bool transient){ SetToggle(c,member,value,transient); },{}};
+    };
+    const auto action = [](const char* id,const char* key,const char* english,std::function<void()> run,
+                           std::uint32_t legacyKey = 0) {
+        FeatureHotkeys::Binding binding{legacyKey,0,FeatureHotkeys::Mode::Press};
+        if (!FeatureHotkeys::ValidBinding(binding,false)) binding = {};
+        return FeatureHotkeys::Entry{id,key,english,{},{},std::move(run),binding};
+    };
+    return c.hotkeys.Bind(host,c.text,{
+        toggle("relative","settings.relative","Relative to the current world pivot",&Settings::relative),
+        toggle("rotation","settings.set_rotation","Also set world rotation",&Settings::setRotation),
+        toggle("track-roles","settings.track_roles","Track roles every 5 seconds",&Settings::trackRoles),
+        toggle("cross-map","settings.cross_map","Let the game take the player to another map",&Settings::crossMap),
+        toggle("snap-ground","settings.snap-ground","Snap to ground",&Settings::snapGround),
+        toggle("close-map","settings.close-map","Close map after teleport",&Settings::closeMap),
+        action("read-position","action.use_current","Use current world position",[&c]{c.readPositionRequested.store(true);}),
+        action("teleport","action.teleport","Teleport controlled player",[&c]{c.coordinateTeleportRequested.store(true);}),
+        action("refresh-roles","roles.rescan","Refresh role list",[&c]{c.rescan.store(true);}),
+        action("read-tracked","tracked.read","Read tracked target position",[&c]{c.readTracked.store(true);}),
+        action("tracked","hotkeys.action-tracked","Read and teleport to tracked target",[&c]{c.hotkeyTeleport.store(true);},c.settings.trackedKey),
+        action("read-main","tracked.read_main_task","Read main task",[&c]{c.readTracedTarget.store(true);}),
+        action("main-task","hotkeys.action-main","Read and teleport to main task",[&c]{c.hotkeyTracedTarget.store(true);},c.settings.tracedKey),
+        action("read-side","tracked.read_side_task","Read side task",[&c]{c.readSideTarget.store(true);}),
+        action("side-task","hotkeys.action-side","Read and teleport to side task",[&c]{c.hotkeySideTarget.store(true);},c.settings.sideKey),
+        action("read-marks","tracked.read_marks","Read map markers",[&c]{c.readMarks.store(true);}),
+        action("map-cursor","action.map-cursor","Teleport to map cursor",[&c]{c.mapTeleport.store(true);},c.settings.mapKey),
+        action("save-point","points.save","Save current position",[&c]{
+            std::scoped_lock lock(c.settingsMutex);
+            c.savePointName.store(std::make_shared<const std::string>(c.pointName.data()));
+        }),
+        action("import-points","points.import","Import points",[&c]{
+            std::scoped_lock lock(c.settingsMutex); QueuePointFile(c,PointFileOperation::Import);
+        }),
+        action("export-points","points.export","Export points",[&c]{
+            std::scoped_lock lock(c.settingsMutex); QueuePointFile(c,PointFileOperation::Export);
+        }),
+        action("point-directory","points.directory","Open point directory",[&c]{
+            std::scoped_lock lock(c.settingsMutex); QueuePointFile(c,PointFileOperation::OpenDirectory);
+        })
+    });
+}
+CabbirdStatusV1 CABBIRD_CALL Cleanup(void* raw) noexcept {
+    try {
+        auto& c = *static_cast<Context*>(raw);
+        const bool restored = c.hotkeys.ReleaseHolds();
+        ReleaseMotionHold(c);
+        return restored ? cabbird::sdk::Ok() : Status(CABBIRD_STATUS_V1_FAILED);
+    } catch (...) { return Status(CABBIRD_STATUS_V1_FAILED); }
+}
+
+void ClearTaskTarget(Context& c, bool side, bool clearTask = true) noexcept {
+    if (side) {
+        c.sideTargetValid.store(false);
+        c.sideTargetName.store({});
+        if (clearTask) c.sideTargetTask.store(0);
+    } else {
+        c.tracedTargetValid.store(false);
+        c.tracedTargetName.store({});
+        if (clearTask) c.tracedTargetTask.store(0);
+    }
+}
+
 class TrackedReader final {
    public:
-    TrackedReader(Context& context, const CabbirdIl2CppApiV1* api) : context_(context), api_(api) {}
+    TrackedReader(Context& context, const CabbirdIl2CppApiV2* api) : context_(context), api_(&api->v1), access_(*api) {}
 
     void Run(std::uint64_t generation) {
         CabbirdIl2CppImageV1* image = FindImage("Assembly-CSharp.dll");
@@ -541,7 +856,7 @@ class TrackedReader final {
 
     // Reads MapStore.m_markInfoDic: mapId -> (markId -> MapPointItem). The ids are the dictionary
     // keys (the same-named item fields are empty), and the world position is the integer triple.
-    void ReadMarks(std::uint64_t generation) {
+    void ReadMarks(std::uint64_t) {
         auto list = std::make_shared<std::vector<MapMark>>();
         auto* image = FindImage("Assembly-CSharp.dll");
         auto* entryClass = image ? api_->il2cpp_class_from_name(image, "Azur.Gameplay", "AzurEntry") : nullptr;
@@ -571,56 +886,22 @@ class TrackedReader final {
             context_.marks.store(std::move(list));
             return;
         }
-        const auto entries_of = [&](CabbirdIl2CppObjectV1* container, std::int32_t& count,
-                                    CabbirdIl2CppObjectV1*& entries) {
-            count = 0;
-            entries = nullptr;
-            auto* klass = api_->il2cpp_object_get_class(container);
-            return klass != nullptr && GetScalar(container, klass, "_count", &count) &&
-                GetObject(container, klass, "_entries", &entries) && entries != nullptr;
-        };
-        std::int32_t outerCount{};
-        CabbirdIl2CppObjectV1* outerEntries = nullptr;
-        if (!entries_of(marks, outerCount, outerEntries)) {
-            LogFailure(context_, "manual marks read failed: outer dictionary");
-            context_.marks.store(std::move(list));
-            return;
-        }
-        const auto* outerBase =
-            reinterpret_cast<const std::uint8_t*>(outerEntries) + api_->il2cpp_array_object_header_size();
-        const auto outerLimit = std::min<std::int32_t>(outerCount, 64);
-        for (std::int32_t index{}; index < outerLimit && list->size() < 256; ++index) {
-            CabbirdIl2CppObjectV1* inner = nullptr;
-            std::uint32_t outerKey{};
-            std::memcpy(&outerKey, outerBase + static_cast<std::size_t>(index) * context_.dictionaryStride + 8,
-                sizeof(outerKey));
-            std::memcpy(&inner, outerBase + static_cast<std::size_t>(index) * context_.dictionaryStride +
-                context_.dictionaryValueOffset, sizeof(inner));
-            if (inner == nullptr) continue;
-            std::int32_t innerCount{};
-            CabbirdIl2CppObjectV1* innerEntries = nullptr;
-            if (!entries_of(inner, innerCount, innerEntries)) continue;
-            const auto* innerBase =
-                reinterpret_cast<const std::uint8_t*>(innerEntries) + api_->il2cpp_array_object_header_size();
-            const auto innerLimit = std::min<std::int32_t>(innerCount, 256);
-            for (std::int32_t row{}; row < innerLimit && list->size() < 256; ++row) {
-                CabbirdIl2CppObjectV1* item = nullptr;
-                std::uint32_t innerKey{};
-                std::memcpy(&innerKey, innerBase + static_cast<std::size_t>(row) * context_.dictionaryStride + 8,
-                    sizeof(innerKey));
-                std::memcpy(&item, innerBase + static_cast<std::size_t>(row) * context_.dictionaryStride +
-                    context_.dictionaryValueOffset, sizeof(item));
-                if (item == nullptr) continue;
+        for (const auto& outer : access_.Entries(marks)) {
+            if (!outer.key || !outer.value) continue;
+            const auto mapId = access_.Value<std::uint32_t>(outer.key);
+            for (const auto& inner : access_.Entries(outer.value)) {
+                if (!inner.key || !inner.value || list->size() >= 256) continue;
+                auto* item = inner.value;
+                if (!api_->il2cpp_class_is_assignable_from(itemClass, api_->il2cpp_object_get_class(item))) continue;
                 MapMark mark;
-                mark.map_id = outerKey;
-                mark.mark_id = innerKey;
+                mark.map_id = mapId;
+                mark.mark_id = access_.Value<std::uint32_t>(inner.key);
                 std::int32_t x{}, y{}, z{};
-                if (!GetScalar(item, itemClass, "posX", &x) || !GetScalar(item, itemClass, "posY", &y) ||
-                    !GetScalar(item, itemClass, "posZ", &z))
-                    continue;
+                if (!GetScalar(item,itemClass,"posX",&x) || !GetScalar(item,itemClass,"posY",&y) ||
+                    !GetScalar(item,itemClass,"posZ",&z)) continue;
                 if (x == 0 && y == 0 && z == 0) continue;
-                mark.position = {static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)};
-                mark.notes = ReadString(item, itemClass, "notes");
+                mark.position = {static_cast<double>(x),static_cast<double>(y),static_cast<double>(z)};
+                mark.notes = ReadString(item,itemClass,"notes");
                 list->push_back(std::move(mark));
             }
         }
@@ -643,38 +924,15 @@ class TrackedReader final {
         if (image == nullptr) return 0;
         auto* worldClass = api_->il2cpp_class_from_name(image, "Lens.Gameplay.Modules.Azur", "AzurWorld");
         if (worldClass == nullptr) return 0;
-        CabbirdIl2CppObjectV1* sceneService = nullptr;
-        if (auto* field = api_->il2cpp_class_get_field_from_name(worldClass, "<service>k__BackingField"))
-            api_->il2cpp_field_static_get_value(field, &sceneService);
-        if (sceneService == nullptr) return 0;
-        CabbirdIl2CppObjectV1* mapService = nullptr;
-        if (auto* serviceClass = api_->il2cpp_object_get_class(sceneService)) {
-            if (auto* field = api_->il2cpp_class_get_field_from_name(serviceClass, "map"))
-                api_->il2cpp_field_get_value(sceneService, field, &mapService);
-        }
-        if (mapService == nullptr) return 0;
-        CabbirdIl2CppObjectV1* localMap = nullptr;
-        if (auto* mapClass = api_->il2cpp_object_get_class(mapService)) {
-            if (auto* field = api_->il2cpp_class_get_field_from_name(mapClass, "m_Local"))
-                api_->il2cpp_field_get_value(mapService, field, &localMap);
-        }
+        CabbirdIl2CppObjectV1 *sceneService{}, *mapService{}, *localMap{};
         std::int32_t mapId{};
-        if (localMap != nullptr) {
-            if (auto* localClass = api_->il2cpp_object_get_class(localMap)) {
-                if (auto* field = api_->il2cpp_class_get_field_from_name(localClass, "m_CacheMapId"))
-                    api_->il2cpp_field_get_value(localMap, field, &mapId);
-            }
-        }
-        // The map cache is empty inside a task scene, but the world still knows which scene it runs.
-        // Reading it here keeps every scene comparison on real ids instead of guessing a layer.
+        GetStatic(worldClass,"<service>k__BackingField",&sceneService);
+        if (sceneService) GetObject(sceneService,api_->il2cpp_object_get_class(sceneService),"map",&mapService);
+        if (mapService) GetObject(mapService,api_->il2cpp_object_get_class(mapService),"m_Local",&localMap);
+        if (localMap) GetScalar(localMap,api_->il2cpp_object_get_class(localMap),"m_CacheMapId",&mapId);
         if (mapId <= 0) {
-            if (const auto* get = api_->il2cpp_class_get_method_from_name(worldClass, "get_CurWorldId", 0)) {
-                CabbirdIl2CppObjectV1* exception = nullptr;
-                auto* boxed = api_->il2cpp_runtime_invoke(get, nullptr, nullptr, &exception);
-                if (boxed != nullptr && exception == nullptr) {
-                    mapId = *static_cast<std::int32_t*>(api_->il2cpp_object_unbox(boxed));
-                }
-            }
+            const player_teleport::Managed managed(access_.runtime,access_.extended);
+            mapId = context_.mapRuntime.CurrentWorld(managed);
         }
         if (mapId > 0) context_.currentMapId.store(static_cast<std::uint32_t>(mapId));
         return mapId;
@@ -693,14 +951,14 @@ class TrackedReader final {
         // The manager of the map.
         auto* worldClass = api_->il2cpp_class_from_name(image, "Lens.Gameplay.Modules.Azur", "AzurWorld");
         if (worldClass == nullptr) return false;
-        const auto* getMapMgr = api_->il2cpp_class_get_method_from_name(worldClass, "get_MapMgr", 0);
+        const auto* getMapMgr = access_.MethodNamed(worldClass, "get_MapMgr", 0);
         if (getMapMgr == nullptr) return false;
         CabbirdIl2CppObjectV1* exception = nullptr;
         CabbirdIl2CppObjectV1* manager =
-            api_->il2cpp_runtime_invoke(getMapMgr, nullptr, nullptr, &exception);
+            access_.Invoke(getMapMgr, nullptr, nullptr, &exception);
         if (manager == nullptr || exception != nullptr) return false;
         auto* managerClass = api_->il2cpp_object_get_class(manager);
-        const auto* getDic = api_->il2cpp_class_get_method_from_name(managerClass, "GetMapNodeDic", 2);
+        const auto* getDic = access_.MethodNamed(managerClass, "GetMapNodeDic", 2);
         if (getDic == nullptr) return false;
         // The scene the player stands in first: inside a task scene the world maps only hold the
         // place of the open world, while the scene itself holds the node of the followed task.
@@ -711,57 +969,27 @@ class TrackedReader final {
             void* arguments[]{&id, &all};
             CabbirdIl2CppObjectV1* dictionary = nullptr;
             exception = nullptr;
-            dictionary = api_->il2cpp_runtime_invoke(getDic, manager, arguments, &exception);
+            dictionary = access_.Invoke(getDic, manager, arguments, &exception);
             if (dictionary == nullptr) continue;
-            // The nodes of the map, one list for every kind of node.
-            auto* dictionaryClass = api_->il2cpp_object_get_class(dictionary);
-            std::int32_t count{};
-            CabbirdIl2CppObjectV1* entries = nullptr;
-            if (!GetScalar(dictionary, dictionaryClass, "_count", &count) ||
-                !GetObject(dictionary, dictionaryClass, "_entries", &entries) || entries == nullptr)
-                continue;
-            const auto* base = reinterpret_cast<const std::uint8_t*>(entries) +
-                               api_->il2cpp_array_object_header_size();
-            const std::int32_t limit = std::min<std::int32_t>(count, 4096);
-            for (std::int32_t row{}; row < limit; ++row) {
-                CabbirdIl2CppObjectV1* list = nullptr;
-                std::memcpy(&list, base + static_cast<std::size_t>(row) * context_.dictionaryStride +
-                    context_.dictionaryValueOffset, sizeof(list));
-                if (list == nullptr) continue;
-                // The items of the list.
-                auto* listClass = api_->il2cpp_object_get_class(list);
-                std::int32_t size{};
-                CabbirdIl2CppObjectV1* items = nullptr;
-                if (!GetScalar(list, listClass, "_size", &size) ||
-                    !GetObject(list, listClass, "_items", &items) || items == nullptr)
-                    continue;
-                const auto* itemBase = reinterpret_cast<const std::uint8_t*>(items) +
-                                       api_->il2cpp_array_object_header_size();
-                for (std::int32_t index{}; index < size; ++index) {
-                    CabbirdIl2CppObjectV1* node = nullptr;
-                    std::memcpy(&node, itemBase + static_cast<std::size_t>(index) * sizeof(void*),
-                                sizeof(node));
-                    if (node == nullptr) continue;
+            // The dictionary and every node list are snapshotted by their public methods.
+            for (const auto& entry : access_.Entries(dictionary)) {
+                for (auto* node : access_.Items(entry.value)) {
+                    if (!node) continue;
                     auto* nodeClass = api_->il2cpp_object_get_class(node);
-                    if (nodeClass == nullptr) continue;
-                    // Only the node of the task that is followed carries a place.
-                    std::uint8_t has = 0;
-                    if (!GetScalar(node, nodeClass, "hasTaskTracePos", &has) || has == 0) continue;
-                    // The node refreshes its own place, the way the game does.
-                    const auto* refresh =
-                        api_->il2cpp_class_get_method_from_name(nodeClass, "RefreshNodeTraceState", 0);
-                    if (refresh != nullptr) {
+                    std::uint8_t has{};
+                    if (!GetScalar(node,nodeClass,"hasTaskTracePos",&has) || !has) continue;
+                    if (const auto* refresh = access_.MethodNamed(nodeClass,"RefreshNodeTraceState",0)) {
                         exception = nullptr;
-                        api_->il2cpp_runtime_invoke(refresh, node, nullptr, &exception);
+                        access_.Invoke(refresh,node,nullptr,&exception);
+                        if (exception) continue;
                     }
                     Vector3 found{};
-                    if (!GetScalar(node, nodeClass, "taskTracePos", &found)) continue;
-                    if (!std::isfinite(found.x) || !std::isfinite(found.y) || !std::isfinite(found.z))
-                        continue;
-                    if (found.x == 0.0f && found.y == 0.0f && found.z == 0.0f) continue;
+                    if (!GetScalar(node,nodeClass,"taskTracePos",&found) ||
+                        !std::isfinite(found.x) || !std::isfinite(found.y) || !std::isfinite(found.z) ||
+                        (found.x == 0 && found.y == 0 && found.z == 0)) continue;
                     position = found;
-                    GetScalar(node, nodeClass, "taskTraceSceneId", &sceneId);
-                    name = ReadString(node, nodeClass, "name");
+                    GetScalar(node,nodeClass,"taskTraceSceneId",&sceneId);
+                    name = ReadString(node,nodeClass,"name");
                     return true;
                 }
             }
@@ -774,18 +1002,7 @@ class TrackedReader final {
     // The game is built from many images, and a class is not always in the
     // one the plugin starts with.
     CabbirdIl2CppClassV1* FindClassAnyImage(const char* namespaze, const char* name) {
-        auto* domain = api_->il2cpp_domain_get();
-        if (domain == nullptr) return nullptr;
-        std::size_t count = 0;
-        const CabbirdIl2CppAssemblyV1** assemblies = api_->il2cpp_domain_get_assemblies(domain, &count);
-        if (assemblies == nullptr) return nullptr;
-        for (std::size_t index = 0; index < count; ++index) {
-            auto* image = api_->il2cpp_assembly_get_image(assemblies[index]);
-            if (image == nullptr) continue;
-            auto* cls = api_->il2cpp_class_from_name(image, namespaze, name);
-            if (cls != nullptr) return cls;
-        }
-        return nullptr;
+        return access_.FindClass(namespaze,name);
     }
 
     // The plays of the game, by the name of their class.
@@ -798,24 +1015,10 @@ class TrackedReader final {
         auto* playClass = api_->il2cpp_class_from_name(image, "Azur.Gameplay.Core.Play", "AzurPlay");
         if (playClass == nullptr) return nullptr;
         CabbirdIl2CppObjectV1* plays = nullptr;
-        if (auto* field = api_->il2cpp_class_get_field_from_name(playClass, "m_AzurPlaysDict"))
-            api_->il2cpp_field_static_get_value(field, &plays);
+        GetStatic(playClass,"m_AzurPlaysDict",&plays);
         if (plays == nullptr) return nullptr;
-        auto* playsClass = api_->il2cpp_object_get_class(plays);
-        std::int32_t count{};
-        CabbirdIl2CppObjectV1* entries = nullptr;
-        if (!GetScalar(plays, playsClass, "_count", &count) ||
-            !GetObject(plays, playsClass, "_entries", &entries) || entries == nullptr)
-            return nullptr;
-        const auto* base = reinterpret_cast<const std::uint8_t*>(entries) +
-                           api_->il2cpp_array_object_header_size();
-        for (std::int32_t row{}; row < count; ++row) {
-            CabbirdIl2CppObjectV1* value = nullptr;
-            std::memcpy(&value, base + static_cast<std::size_t>(row) * context_.dictionaryStride +
-                context_.dictionaryValueOffset, sizeof(value));
-            if (value != nullptr && ClassName(value) == className)
-                return value;
-        }
+        for (const auto& entry : access_.Entries(plays))
+            if (entry.value && ClassName(entry.value) == className) return entry.value;
         return nullptr;
     }
 
@@ -829,21 +1032,8 @@ class TrackedReader final {
         CabbirdIl2CppObjectV1* dictionary = nullptr;
         if (!GetObject(manager, managerClass, "m_jumpDict", &dictionary) || dictionary == nullptr)
             return nullptr;
-        auto* dictionaryClass = api_->il2cpp_object_get_class(dictionary);
-        std::int32_t count{};
-        CabbirdIl2CppObjectV1* entries = nullptr;
-        if (!GetScalar(dictionary, dictionaryClass, "_count", &count) ||
-            !GetObject(dictionary, dictionaryClass, "_entries", &entries) || entries == nullptr)
-            return nullptr;
-        const auto* base = reinterpret_cast<const std::uint8_t*>(entries) +
-                           api_->il2cpp_array_object_header_size();
-        for (std::int32_t row{}; row < count; ++row) {
-            CabbirdIl2CppObjectV1* value = nullptr;
-            std::memcpy(&value, base + static_cast<std::size_t>(row) * context_.dictionaryStride +
-                context_.dictionaryValueOffset, sizeof(value));
-            if (value != nullptr && ClassName(value) == className)
-                return value;
-        }
+        for (const auto& entry : access_.Entries(dictionary))
+            if (entry.value && ClassName(entry.value) == className) return entry.value;
         return nullptr;
     }
 
@@ -856,15 +1046,15 @@ class TrackedReader final {
         if (image == nullptr) return true;
         auto* pageTask = api_->il2cpp_class_from_name(image, "Azur.Gameplay.UI", "PageTask");
         if (pageTask == nullptr) return true;
-        const auto* method = api_->il2cpp_class_get_method_from_name(pageTask,
+        const auto* method = access_.MethodNamed(pageTask,
                                                                       "IsTaskTargetInCurrentScene", 1);
         if (method == nullptr) return true;
         auto value = task;
         void* arguments[]{&value};
         CabbirdIl2CppObjectV1* exception = nullptr;
-        auto* boxed = api_->il2cpp_runtime_invoke(method, nullptr, arguments, &exception);
+        auto* boxed = access_.Invoke(method, nullptr, arguments, &exception);
         if (boxed == nullptr || exception != nullptr) return true;
-        return *static_cast<bool*>(api_->il2cpp_object_unbox(boxed));
+        return access_.Value<bool>(boxed);
     }
 
     // Ask the game to take the player to the traced task in another map.
@@ -881,7 +1071,7 @@ class TrackedReader final {
             LogFailure(context_, "cross map: the page of the task is missing");
             return false;
         }
-        const auto* open = api_->il2cpp_class_get_method_from_name(pageTask, "OpenTaskJumpTarget", 3);
+        const auto* open = access_.MethodNamed(pageTask, "OpenTaskJumpTarget", 3);
         if (open == nullptr) {
             LogFailure(context_, "cross map: the entry of the task is missing");
             return false;
@@ -890,7 +1080,7 @@ class TrackedReader final {
         std::uint8_t guide = 0;
         void* arguments[]{&id, nullptr, &guide};
         CabbirdIl2CppObjectV1* exception = nullptr;
-        api_->il2cpp_runtime_invoke(open, nullptr, arguments, &exception);
+        access_.Invoke(open, nullptr, arguments, &exception);
         if (exception != nullptr) {
             LogFailure(context_, "cross map: the game refused to open the task");
             return false;
@@ -911,7 +1101,7 @@ class TrackedReader final {
         // The manager of the pages.
         auto* managerClass = FindClassAnyImage("Azur.Gameplay.UI", "UIManager");
         if (managerClass == nullptr) return false;
-        const auto* getAll = api_->il2cpp_class_get_method_from_name(managerClass, "GetAllPages", 1);
+        const auto* getAll = access_.MethodNamed(managerClass, "GetAllPages", 1);
         if (getAll == nullptr) {
             LogFailure(context_, "cross map: the pages of the game cannot be read");
             return false;
@@ -926,20 +1116,9 @@ class TrackedReader final {
             auto value = group;
             void* arguments[]{&value};
             CabbirdIl2CppObjectV1* exception = nullptr;
-            auto* list = api_->il2cpp_runtime_invoke(getAll, nullptr, arguments, &exception);
+            auto* list = access_.Invoke(getAll, nullptr, arguments, &exception);
             if (list == nullptr) continue;
-            // The pages of the group.
-            auto* listClass = api_->il2cpp_object_get_class(list);
-            std::int32_t size{};
-            CabbirdIl2CppObjectV1* items = nullptr;
-            if (!GetScalar(list, listClass, "_size", &size) ||
-                !GetObject(list, listClass, "_items", &items) || items == nullptr)
-                continue;
-            const auto* base = reinterpret_cast<const std::uint8_t*>(items) +
-                               api_->il2cpp_array_object_header_size();
-            for (std::int32_t index = 0; index < size; ++index) {
-                CabbirdIl2CppObjectV1* page = nullptr;
-                std::memcpy(&page, base + static_cast<std::size_t>(index) * sizeof(void*), sizeof(page));
+            for (auto* page : access_.Items(list)) {
                 if (page == nullptr) continue;
                 const auto name = ClassName(page);
                 auto* pageClass = api_->il2cpp_object_get_class(page);
@@ -952,10 +1131,10 @@ class TrackedReader final {
                     // the question continues in this same poll.
                     ++context_.pageSeen;
                     if (context_.pageSeen >= 2 && context_.jumpTimer <= 0.0) {
-                        if (const auto* jump = api_->il2cpp_class_get_method_from_name(
+                        if (const auto* jump = access_.MethodNamed(
                                 pageClass, "TeleportAndTraceNodeLogic", 0)) {
                             CabbirdIl2CppObjectV1* jumpException = nullptr;
-                            api_->il2cpp_runtime_invoke(jump, page, nullptr, &jumpException);
+                            access_.Invoke(jump, page, nullptr, &jumpException);
                             pressedThisPoll = true;
                             ++context_.jumpAttempts;
                             context_.jumpTimer = 1.0;
@@ -966,7 +1145,7 @@ class TrackedReader final {
                     }
                 }
                 // The button of confirmation of the question.
-                const auto* confirm = api_->il2cpp_class_get_method_from_name(pageClass, "OnClick_Confirm", 0);
+                const auto* confirm = access_.MethodNamed(pageClass, "OnClick_Confirm", 0);
                 if (confirm == nullptr) continue;
                 // The question of the game is a tip of the game, and not
                 // another window of the game.
@@ -1000,7 +1179,7 @@ class TrackedReader final {
     // The button of confirmation of a window of the game is pressed.
     bool AnswerQuestion(CabbirdIl2CppObjectV1* page, const CabbirdMethodInfoV1* confirm) {
         CabbirdIl2CppObjectV1* error = nullptr;
-        api_->il2cpp_runtime_invoke(confirm, page, nullptr, &error);
+        access_.Invoke(confirm, page, nullptr, &error);
         if (error != nullptr) {
             LogFailure(context_, "cross map: the question of the game could not be answered");
             return false;
@@ -1008,14 +1187,7 @@ class TrackedReader final {
         return true;
     }
 
-    void ReadTracedTarget(std::uint64_t generation, bool side) {
-        if (side) {
-            context_.sideTargetValid.store(false);
-            context_.sideTargetTask.store(0);
-        } else {
-            context_.tracedTargetValid.store(false);
-            context_.tracedTargetTask.store(0);
-        }
+    void ReadTracedTarget(std::uint64_t, bool side) {
         auto* image = FindImage("Assembly-CSharp.dll");
         auto* entryClass = image ? api_->il2cpp_class_from_name(image, "Azur.Gameplay", "AzurEntry") : nullptr;
         auto* storeClass = image ? api_->il2cpp_class_from_name(image, "Lens.Gameplay.UI", "StoreManager") : nullptr;
@@ -1029,32 +1201,7 @@ class TrackedReader final {
             LogFailure(context_, "traced target read failed: store lookup");
             return;
         }
-        auto* playClass = api_->il2cpp_class_from_name(image, "Azur.Gameplay.Core.Play", "AzurPlay");
-        CabbirdIl2CppObjectV1* plays = nullptr;
-        if (playClass != nullptr) {
-            if (auto* field = api_->il2cpp_class_get_field_from_name(playClass, "m_AzurPlaysDict"))
-                api_->il2cpp_field_static_get_value(field, &plays);
-        }
-        CabbirdIl2CppObjectV1* taskManager = nullptr;
-        if (plays != nullptr) {
-            auto* playsClass = api_->il2cpp_object_get_class(plays);
-            std::int32_t count{};
-            CabbirdIl2CppObjectV1* entries = nullptr;
-            if (GetScalar(plays, playsClass, "_count", &count) &&
-                GetObject(plays, playsClass, "_entries", &entries) && entries != nullptr) {
-                const auto* base =
-                    reinterpret_cast<const std::uint8_t*>(entries) + api_->il2cpp_array_object_header_size();
-                for (std::int32_t row{}; row < count; ++row) {
-                    CabbirdIl2CppObjectV1* value = nullptr;
-                    std::memcpy(&value, base + static_cast<std::size_t>(row) * context_.dictionaryStride +
-                        context_.dictionaryValueOffset, sizeof(value));
-                    if (value != nullptr && ClassName(value) == "Azur.Gameplay.Task.TaskManager") {
-                        taskManager = value;
-                        break;
-                    }
-                }
-            }
-        }
+        auto* taskManager = FindPlay("Azur.Gameplay.Task.TaskManager");
         std::int32_t storeTask{};
         if (auto* store = FindStore(dictionary, "Lens.Gameplay.UI.TaskStore")) {
             auto* storeKlass = api_->il2cpp_object_get_class(store);
@@ -1062,26 +1209,13 @@ class TrackedReader final {
         }
         // The task manager lists every traced task, main line first, side tasks after it.
         std::vector<std::int32_t> apiList;
-        if (taskManager != nullptr) {
-            auto* managerClass = api_->il2cpp_object_get_class(taskManager);
-            if (const auto* getList = api_->il2cpp_class_get_method_from_name(managerClass, "GetTraceTaskList", 0)) {
-                CabbirdIl2CppObjectV1* exception = nullptr;
-                auto* listObj = api_->il2cpp_runtime_invoke(getList, taskManager, nullptr, &exception);
-                if (listObj != nullptr && exception == nullptr) {
-                    auto* listClass = api_->il2cpp_object_get_class(listObj);
-                    std::int32_t size{};
-                    CabbirdIl2CppObjectV1* items = nullptr;
-                    GetScalar(listObj, listClass, "_size", &size);
-                    GetObject(listObj, listClass, "_items", &items);
-                    if (items != nullptr) {
-                        const auto* base = reinterpret_cast<const std::uint8_t*>(items) +
-                            api_->il2cpp_array_object_header_size();
-                        for (std::int32_t index{}; index < size && index < 16; ++index) {
-                            std::int32_t id{};
-                            std::memcpy(&id, base + static_cast<std::size_t>(index) * sizeof(id), sizeof(id));
-                            if (id > 0) apiList.push_back(id);
-                        }
-                    }
+        if (taskManager) {
+            const auto* getList = access_.MethodNamed(api_->il2cpp_object_get_class(taskManager),"GetTraceTaskList",0);
+            if (getList) {
+                auto* list = access_.Call(getList,taskManager);
+                for (auto* boxed : access_.Items(list,16)) {
+                    const auto id = access_.Value<std::int32_t>(boxed);
+                    if (id > 0) apiList.push_back(id);
                 }
             }
         }
@@ -1098,59 +1232,25 @@ class TrackedReader final {
         }
         auto* taskManagerClass = taskManager != nullptr ? api_->il2cpp_object_get_class(taskManager) : nullptr;
         CabbirdIl2CppObjectV1* infos = nullptr;
-        if (taskManagerClass != nullptr) {
-            if (auto* field = api_->il2cpp_class_get_field_from_name(taskManagerClass, "taskTraceInfos"))
-                api_->il2cpp_field_static_get_value(field, &infos);
-        }
+        if (taskManagerClass) GetStatic(taskManagerClass,"taskTraceInfos",&infos);
         auto* worldClass = api_->il2cpp_class_from_name(image, "Lens.Gameplay.Modules.Azur", "AzurWorld");
         auto* mapClass = api_->il2cpp_class_from_name(image, "Azur.Gameplay.World", "WorldMapMgr");
         CabbirdIl2CppObjectV1* mapManager = nullptr;
         if (worldClass != nullptr) {
-            if (const auto* get = api_->il2cpp_class_get_method_from_name(worldClass, "get_WorldMapMgr", 0)) {
+            if (const auto* get = access_.MethodNamed(worldClass, "get_WorldMapMgr", 0)) {
                 CabbirdIl2CppObjectV1* exception = nullptr;
-                mapManager = api_->il2cpp_runtime_invoke(get, nullptr, nullptr, &exception);
+                mapManager = access_.Invoke(get, nullptr, nullptr, &exception);
                 if (exception != nullptr) mapManager = nullptr;
             }
         }
         // The manager already loads the task metadata for the HUD, and that carries the name.
         const auto task_name = [&](std::int32_t task) {
-            if (taskManager == nullptr || task <= 0) return std::string();
-            auto* managerClass = api_->il2cpp_object_get_class(taskManager);
-            const auto* meta = api_->il2cpp_class_get_method_from_name(managerClass,
-                                                                      "TryGetLoadedTaskMetadata", 1);
-            if (meta == nullptr) return std::string();
-            auto value = task;
-            void* arguments[]{&value};
-            CabbirdIl2CppObjectV1* exception = nullptr;
-            auto* metadata = api_->il2cpp_runtime_invoke(meta, taskManager, arguments, &exception);
-            if (metadata == nullptr || exception != nullptr) return std::string();
-
-            auto* name = api_->il2cpp_class_get_field_from_name(api_->il2cpp_object_get_class(metadata),
-                                                                "<mainTaskName>k__BackingField");
-            if (name == nullptr) return std::string();
-
-            CabbirdIl2CppObjectV1* text = nullptr;
-            api_->il2cpp_field_get_value(metadata, name, &text);
-            if (text == nullptr) return std::string();
-
-            const auto length = api_->il2cpp_string_length(text);
-            auto* chars = api_->il2cpp_string_chars(text);
-            std::string out;
-            for (std::int32_t index{}; chars != nullptr && index < length && index < 96; ++index) {
-                const std::uint32_t code = chars[index];
-                if (code < 0x80)
-                    out.push_back(static_cast<char>(code));
-                else if (code < 0x800) {
-                    out.push_back(static_cast<char>(0xC0 | (code >> 6)));
-                    out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
-                } else {
-                    out.push_back(static_cast<char>(0xE0 | (code >> 12)));
-                    out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
-                    out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
-                }
-            }
-            return out;
-
+            if (!taskManager || task <= 0) return std::string{};
+            const auto* method = access_.MethodNamed(api_->il2cpp_object_get_class(taskManager),"TryGetLoadedTaskMetadata",1);
+            if (!method) return std::string{};
+            void* args[]{&task};
+            auto* metadata = access_.Call(method,taskManager,args);
+            return metadata ? ReadString(metadata,api_->il2cpp_object_get_class(metadata),"<mainTaskName>k__BackingField") : std::string{};
         };
         // The node of the followed task knows where the task stands, and unlike the trace info it is
         // there inside task scenes as well - the game only creates the trace info outside them.
@@ -1193,35 +1293,15 @@ class TrackedReader final {
             }
             return none;
         };
+        const auto traceEntries = access_.Entries(infos);
         std::string tried;
         for (const auto task : candidates) {
             CabbirdIl2CppObjectV1* traceInfo = nullptr;
-            if (infos != nullptr) {
-                auto* infosClass = api_->il2cpp_object_get_class(infos);
-                std::int32_t count{};
-                CabbirdIl2CppObjectV1* entries = nullptr;
-                if (GetScalar(infos, infosClass, "_count", &count) &&
-                    GetObject(infos, infosClass, "_entries", &entries) && entries != nullptr) {
-                    const auto* base =
-                        reinterpret_cast<const std::uint8_t*>(entries) + api_->il2cpp_array_object_header_size();
-                    for (std::int32_t row{}; row < count; ++row) {
-                        const auto* item = base + static_cast<std::size_t>(row) * context_.dictionaryStride;
-                        std::int32_t key{};
-                        CabbirdIl2CppObjectV1* value = nullptr;
-                        std::memcpy(&key, item + 8, sizeof(key));
-                        std::memcpy(&value, item + context_.dictionaryValueOffset, sizeof(value));
-                        if (value == nullptr || key != task) continue;
-                        auto* listClass = api_->il2cpp_object_get_class(value);
-                        std::int32_t size{};
-                        CabbirdIl2CppObjectV1* items = nullptr;
-                        GetScalar(value, listClass, "_size", &size);
-                        GetObject(value, listClass, "_items", &items);
-                        if (items != nullptr && size > 0)
-                            std::memcpy(&traceInfo, reinterpret_cast<const std::uint8_t*>(items) +
-                                api_->il2cpp_array_object_header_size(), sizeof(traceInfo));
-                        break;
-                    }
-                }
+            for (const auto& traceEntry : traceEntries) {
+                if (!traceEntry.key || !traceEntry.value || access_.Value<std::int32_t>(traceEntry.key) != task) continue;
+                const auto values = access_.Items(traceEntry.value,1);
+                if (!values.empty()) traceInfo = values.front();
+                break;
             }
             // A candidate without a trace info is still worth reading: the node of the task may name
             // the place even when the game created no trace info for it.
@@ -1230,18 +1310,10 @@ class TrackedReader final {
             // scene is the only scene reading that works inside a task scene, where the map service
             // reports none.
             std::int32_t hudScene{};
-            std::uint8_t hudType{};
-            if (traceInfo != nullptr) {
-                if (auto* klass = api_->il2cpp_object_get_class(traceInfo)) {
-                    if (auto* hudField = api_->il2cpp_class_get_field_from_name(klass, "m_HudContext")) {
-                        // HudContext is a value type: copy it out, then read the ids at their offsets.
-                        std::array<std::uint8_t, 512> hud{};
-                        api_->il2cpp_field_get_value(traceInfo, hudField, hud.data());
-                        std::memcpy(&hudScene, hud.data(), sizeof(hudScene));
-                        std::memcpy(&worldMapId, hud.data() + 0x04, sizeof(worldMapId));
-                        std::memcpy(&hudType, hud.data() + 0x08, sizeof(hudType));
-                    }
-                }
+            if (auto* hud = access_.BoxField(traceInfo,"m_HudContext")) {
+                auto* cls = api_->il2cpp_object_get_class(hud);
+                GetScalar(hud,cls,"m_SceneId",&hudScene);
+                GetScalar(hud,cls,"m_WorldMapId",&worldMapId);
             }
             // The trigger data of the trace info names the objective itself: the scene it stands in
             // and its position. Inside a task scene this is the only source the game fills in - the
@@ -1250,31 +1322,23 @@ class TrackedReader final {
             Vector3 triggerPosValue{};
             std::int32_t triggerScene{};
             std::int64_t triggerTarget{};
-            bool triggerGuide{};
             bool haveTrigger{};
             if (traceInfo != nullptr) {
                 if (auto* klass = api_->il2cpp_object_get_class(traceInfo)) {
-                    if (auto* field = api_->il2cpp_class_get_field_from_name(
-                            klass, "<TriggerData>k__BackingField")) {
-                        CabbirdIl2CppObjectV1* trigger = nullptr;
-                        api_->il2cpp_field_get_value(traceInfo, field, &trigger);
+                    CabbirdIl2CppObjectV1* trigger = nullptr;
+                    if (GetObject(traceInfo,klass,"<TriggerData>k__BackingField",&trigger)) {
                         if (trigger != nullptr) {
                             auto* triggerClass = api_->il2cpp_object_get_class(trigger);
                             GetScalar(trigger, triggerClass, "<sceneId>k__BackingField", &triggerScene);
                             GetScalar(trigger, triggerClass, "<targetId>k__BackingField", &triggerTarget);
-                            std::int32_t guideFlag{};
-                            GetScalar(trigger, triggerClass, "<isGuide>k__BackingField", &guideFlag);
-                            triggerGuide = guideFlag != 0;
                             CabbirdIl2CppObjectV1* position = nullptr;
-                            if (auto* positionField = api_->il2cpp_class_get_field_from_name(
-                                    triggerClass, "<targetPos>k__BackingField"))
-                                api_->il2cpp_field_get_value(trigger, positionField, &position);
+                            GetObject(trigger,triggerClass,"<targetPos>k__BackingField",&position);
                             if (position != nullptr) {
                                 auto* positionClass = api_->il2cpp_object_get_class(position);
-                                GetScalar(position, positionClass, "<x>k__BackingField", &triggerPosValue.x);
-                                GetScalar(position, positionClass, "<y>k__BackingField", &triggerPosValue.y);
-                                GetScalar(position, positionClass, "<z>k__BackingField", &triggerPosValue.z);
-                                haveTrigger = std::isfinite(triggerPosValue.x) &&
+                                haveTrigger = GetScalar(position, positionClass, "<x>k__BackingField", &triggerPosValue.x) &&
+                                    GetScalar(position, positionClass, "<y>k__BackingField", &triggerPosValue.y) &&
+                                    GetScalar(position, positionClass, "<z>k__BackingField", &triggerPosValue.z) &&
+                                    std::isfinite(triggerPosValue.x) &&
                                     std::isfinite(triggerPosValue.y) && std::isfinite(triggerPosValue.z) &&
                                     !(triggerPosValue.x == 0.0f && triggerPosValue.y == 0.0f &&
                                       triggerPosValue.z == 0.0f);
@@ -1294,23 +1358,22 @@ class TrackedReader final {
                 if (worldMapId == 0) return false;
                 auto* tableClass = api_->il2cpp_class_from_name(image, "Azur.Gameplay.Table", "TDWorldmapTable");
                 if (tableClass == nullptr) return false;
-                const auto* getData = api_->il2cpp_class_get_method_from_name(tableClass, "GetData", 2);
+                const auto* getData = access_.MethodNamed(tableClass, "GetData", 2);
                 if (getData == nullptr) return false;
                 auto id = worldMapId;
                 auto scene = hudScene != 0 ? hudScene : here;
                 void* arguments[]{&id, &scene};
                 CabbirdIl2CppObjectV1* exception = nullptr;
-                auto* row = api_->il2cpp_runtime_invoke(getData, nullptr, arguments, &exception);
+                auto* row = access_.Invoke(getData, nullptr, arguments, &exception);
                 if (row == nullptr || exception != nullptr) return false;
                 auto* rowClass = api_->il2cpp_object_get_class(row);
-                const auto* getPosition = api_->il2cpp_class_get_method_from_name(rowClass, "get_Position", 0);
+                const auto* getPosition = access_.MethodNamed(rowClass, "get_Position", 0);
                 if (getPosition == nullptr) return false;
                 exception = nullptr;
-                auto* boxed = api_->il2cpp_runtime_invoke(getPosition, row, nullptr, &exception);
+                auto* boxed = access_.Invoke(getPosition, row, nullptr, &exception);
                 if (boxed == nullptr || exception != nullptr) return false;
-                const auto* value = static_cast<const float*>(api_->il2cpp_object_unbox(boxed));
-                if (value == nullptr) return false;
-                found = {value[0], value[1], value[2]};
+                if (access_.Name(boxed) != "UnityEngine.Vector3") return false;
+                found = access_.Value<Vector3>(boxed);
                 if (!std::isfinite(found.x) || !std::isfinite(found.y) || !std::isfinite(found.z)) return false;
                 // A row without a place answers with zeros, and an id of another layer answers with a
                 // number no place of this game has. The world coordinates sit within a few thousand.
@@ -1328,18 +1391,18 @@ class TrackedReader final {
             const auto byMap = [&]() {
                 if (worldMapId == 0 || mapManager == nullptr || mapClass == nullptr) return false;
                 const auto* resolve =
-                    api_->il2cpp_class_get_method_from_name(mapClass, "GetWorldMapCreatePos", 2);
+                    access_.MethodNamed(mapClass, "GetWorldMapCreatePos", 2);
                 if (resolve == nullptr) return false;
                 auto id = worldMapId;
                 void* arguments[]{&id, &found};
                 CabbirdIl2CppObjectV1* exception = nullptr;
-                auto* boxed = api_->il2cpp_runtime_invoke(resolve, mapManager, arguments, &exception);
+                auto* boxed = access_.Invoke(resolve, mapManager, arguments, &exception);
                 if (boxed == nullptr || exception != nullptr) {
                     LogInfo(context_, "traced target: the map call failed for " + std::to_string(worldMapId) +
                                        (exception != nullptr ? " (exception)" : " (no result)"));
                     return false;
                 }
-                if (!*static_cast<bool*>(api_->il2cpp_object_unbox(boxed))) {
+                if (!access_.Value<bool>(boxed)) {
                     LogInfo(context_, "traced target: the map knows no place for " + std::to_string(worldMapId));
                     return false;
                 }
@@ -1488,122 +1551,36 @@ class TrackedReader final {
     }
 
     bool GetStatic(CabbirdIl2CppClassV1* cls, const char* field, CabbirdIl2CppObjectV1** out) {
-        auto* info = api_->il2cpp_class_get_field_from_name(cls, field);
-        if (info == nullptr)
-            return false;
-        *out = nullptr;
-        api_->il2cpp_field_static_get_value(info, out);
-        return true;
+        return access_.Static(cls, field, out);
     }
 
     bool GetObject(CabbirdIl2CppObjectV1* object, CabbirdIl2CppClassV1* cls, const char* field,
                    CabbirdIl2CppObjectV1** out) {
-        auto* info = api_->il2cpp_class_get_field_from_name(cls, field);
-        if (info == nullptr || object == nullptr)
-            return false;
-        *out = nullptr;
-        api_->il2cpp_field_get_value(object, info, out);
-        return true;
+        return access_.Reference(object, cls, field, out);
     }
 
     template <typename T>
     bool GetScalar(CabbirdIl2CppObjectV1* object, CabbirdIl2CppClassV1* cls, const char* field, T* out) {
-        auto* info = api_->il2cpp_class_get_field_from_name(cls, field);
-        if (info == nullptr || object == nullptr)
-            return false;
-        api_->il2cpp_field_get_value(object, info, out);
-        return true;
+        return access_.Scalar(object, cls, field, out);
     }
 
     CabbirdIl2CppObjectV1* FindStore(CabbirdIl2CppObjectV1* dictionary, const char* className) {
-        auto* cls = dictionary != nullptr ? api_->il2cpp_object_get_class(dictionary) : nullptr;
-        if (cls == nullptr)
-            return nullptr;
-        std::int32_t count = 0;
-        if (!GetScalar(dictionary, cls, "_count", &count))
-            return nullptr;
-        CabbirdIl2CppObjectV1* entries = nullptr;
-        if (!GetObject(dictionary, cls, "_entries", &entries) || entries == nullptr)
-            return nullptr;
-        const std::uint32_t stride = context_.dictionaryStride;
-        const std::uint32_t offset = context_.dictionaryValueOffset;
-        const auto* base =
-            reinterpret_cast<const std::uint8_t*>(entries) + api_->il2cpp_array_object_header_size();
-        const std::int32_t limit = std::min<std::int32_t>(count, 4096);
-        for (std::int32_t index = 0; index < limit; ++index) {
-            CabbirdIl2CppObjectV1* value = nullptr;
-            std::memcpy(&value, base + static_cast<std::size_t>(index) * stride + offset, sizeof(value));
-            if (value != nullptr && ClassName(value) == className)
-                return value;
-        }
+        for (const auto& entry : access_.Entries(dictionary))
+            if (entry.value && ClassName(entry.value) == className) return entry.value;
         return nullptr;
     }
     CabbirdIl2CppObjectV1* FindMapStore(CabbirdIl2CppObjectV1* dictionary) {
-        auto* cls = api_->il2cpp_object_get_class(dictionary);
-        if (cls == nullptr)
-            return nullptr;
-        std::int32_t count = 0;
-        if (!GetScalar(dictionary, cls, "_count", &count))
-            return nullptr;
-        CabbirdIl2CppObjectV1* entries = nullptr;
-        if (!GetObject(dictionary, cls, "_entries", &entries) || entries == nullptr)
-            return nullptr;
-        const std::uint32_t stride = context_.dictionaryStride;
-        const std::uint32_t offset = context_.dictionaryValueOffset;
-        const auto* base =
-            reinterpret_cast<const std::uint8_t*>(entries) + api_->il2cpp_array_object_header_size();
-        const std::int32_t limit = std::min<std::int32_t>(count, 4096);
-        for (std::int32_t index = 0; index < limit; ++index) {
-            CabbirdIl2CppObjectV1* value = nullptr;
-            std::memcpy(&value, base + static_cast<std::size_t>(index) * stride + offset, sizeof(value));
-            if (value != nullptr && ClassName(value) == "Lens.Gameplay.UI.MapStore")
-                return value;
-        }
-        return nullptr;
+        return FindStore(dictionary, "Lens.Gameplay.UI.MapStore");
     }
 
     std::string ClassName(CabbirdIl2CppObjectV1* object) {
-        auto* cls = api_->il2cpp_object_get_class(object);
-        auto* type = cls != nullptr ? api_->il2cpp_class_get_type(cls) : nullptr;
-        const char* name = type != nullptr ? api_->il2cpp_type_get_name(type) : nullptr;
-        return name != nullptr ? name : "<unknown>";
+        return access_.Name(object);
     }
 
     std::string ReadString(CabbirdIl2CppObjectV1* object, CabbirdIl2CppClassV1* cls, const char* field) {
-        CabbirdIl2CppObjectV1* string = nullptr;
-        if (!GetObject(object, cls, field, &string) || string == nullptr)
-            return {};
-        const std::int32_t length = api_->il2cpp_string_length(string);
-        auto* chars = api_->il2cpp_string_chars(string);
-        if (length <= 0 || chars == nullptr)
-            return {};
-        std::string out;
-        for (std::int32_t index = 0; index < length && out.size() < 512; ++index) {
-            std::uint32_t code = chars[index];
-            if (code >= 0xD800 && code <= 0xDBFF && index + 1 < length) {
-                const std::uint32_t low = chars[index + 1];
-                if (low >= 0xDC00 && low <= 0xDFFF) {
-                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
-                    ++index;
-                }
-            }
-            if (code < 0x80) {
-                out.push_back(static_cast<char>(code));
-            } else if (code < 0x800) {
-                out.push_back(static_cast<char>(0xC0 | (code >> 6)));
-                out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
-            } else if (code < 0x10000) {
-                out.push_back(static_cast<char>(0xE0 | (code >> 12)));
-                out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
-                out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
-            } else {
-                out.push_back(static_cast<char>(0xF0 | (code >> 18)));
-                out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
-                out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
-                out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
-            }
-        }
-        return out;
+        CabbirdIl2CppObjectV1* value{};
+        if (!GetObject(object,cls,field,&value) || access_.Name(value) != "System.String") return {};
+        return access_.runtime.ReadString(value,4096).value_or(std::string{});
     }
 
     static std::string VectorText(const std::array<double, 3>& value) {
@@ -1614,85 +1591,105 @@ class TrackedReader final {
 
     Context& context_;
     const CabbirdIl2CppApiV1* api_{};
+    player_teleport::TrackedAccess access_;
 };
-CabbirdStatusV1 CABBIRD_CALL ReadTrackedCallback(void* raw, const CabbirdIl2CppApiV1* api) noexcept {
+CabbirdStatusV1 TrackedUnavailable(Context& c, const char* reason) noexcept {
+    try { LogFailure(c,std::string("Tracked target metadata: ") + reason); } catch (...) {}
+    return Status(CABBIRD_STATUS_V1_UNAVAILABLE);
+}
+CabbirdStatusV1 CABBIRD_CALL ReadTrackedCallback(void* raw, const CabbirdIl2CppApiV2* api) noexcept {
     auto& c = *static_cast<Context*>(raw);
     if (api == nullptr)
         return Status(CABBIRD_STATUS_V1_INVALID_ARGUMENT);
     try {
         TrackedReader(c, api).Run(c.readGeneration);
+    } catch (const std::exception& e) {
+        c.tracked.store({});
+        return TrackedUnavailable(c,e.what());
     } catch (...) {
-        auto target = std::make_shared<TrackedTarget>();
-        target->status = TrackedTarget::Status::Failed;
-        target->generation = c.readGeneration;
-        c.tracked.store(std::move(target));
+        c.tracked.store({});
         return Status(CABBIRD_STATUS_V1_FAILED);
     }
     return cabbird::sdk::Ok();
 }
-CabbirdStatusV1 CABBIRD_CALL ReadTracedTargetCallback(void* raw, const CabbirdIl2CppApiV1* api) noexcept {
+CabbirdStatusV1 CABBIRD_CALL ReadTracedTargetCallback(void* raw, const CabbirdIl2CppApiV2* api) noexcept {
     auto& c = *static_cast<Context*>(raw);
+    ClearTaskTarget(c,false);
     if (api == nullptr)
         return Status(CABBIRD_STATUS_V1_INVALID_ARGUMENT);
     try {
         TrackedReader(c, api).ReadTracedTarget(c.readGeneration, false);
+    } catch (const std::exception& e) {
+        return TrackedUnavailable(c,e.what());
     } catch (...) {
         return Status(CABBIRD_STATUS_V1_FAILED);
     }
     return cabbird::sdk::Ok();
 }
-CabbirdStatusV1 CABBIRD_CALL TransferTracedTargetCallback(void* raw, const CabbirdIl2CppApiV1* api) noexcept {
+CabbirdStatusV1 CABBIRD_CALL TransferTracedTargetCallback(void* raw, const CabbirdIl2CppApiV2* api) noexcept {
     auto& c = *static_cast<Context*>(raw);
     if (api == nullptr)
         return Status(CABBIRD_STATUS_V1_INVALID_ARGUMENT);
     try {
         TrackedReader(c, api).RequestCrossMapTransfer(c.tracedTargetTask.load());
+    } catch (const std::exception& e) {
+        return TrackedUnavailable(c,e.what());
     } catch (...) {
         return Status(CABBIRD_STATUS_V1_FAILED);
     }
     return cabbird::sdk::Ok();
 }
-CabbirdStatusV1 CABBIRD_CALL PollMapCallback(void* raw, const CabbirdIl2CppApiV1* api) noexcept {
+CabbirdStatusV1 CABBIRD_CALL PollMapCallback(void* raw, const CabbirdIl2CppApiV2* api) noexcept {
     auto& c = *static_cast<Context*>(raw);
     if (api == nullptr)
         return Status(CABBIRD_STATUS_V1_INVALID_ARGUMENT);
     try {
         TrackedReader(c, api).ReadCurrentMap();
+    } catch (const std::exception& e) {
+        return TrackedUnavailable(c,e.what());
     } catch (...) {
         return Status(CABBIRD_STATUS_V1_FAILED);
     }
     return cabbird::sdk::Ok();
 }
-CabbirdStatusV1 CABBIRD_CALL ConfirmTransferCallback(void* raw, const CabbirdIl2CppApiV1* api) noexcept {
+CabbirdStatusV1 CABBIRD_CALL ConfirmTransferCallback(void* raw, const CabbirdIl2CppApiV2* api) noexcept {
     auto& c = *static_cast<Context*>(raw);
     if (api == nullptr)
         return Status(CABBIRD_STATUS_V1_INVALID_ARGUMENT);
     try {
         TrackedReader(c, api).ConfirmTransferPrompt();
+    } catch (const std::exception& e) {
+        return TrackedUnavailable(c,e.what());
     } catch (...) {
         return Status(CABBIRD_STATUS_V1_FAILED);
     }
     return cabbird::sdk::Ok();
 }
-CabbirdStatusV1 CABBIRD_CALL ReadSideTargetCallback(void* raw, const CabbirdIl2CppApiV1* api) noexcept {
+CabbirdStatusV1 CABBIRD_CALL ReadSideTargetCallback(void* raw, const CabbirdIl2CppApiV2* api) noexcept {
     auto& c = *static_cast<Context*>(raw);
+    ClearTaskTarget(c,true);
     if (api == nullptr)
         return Status(CABBIRD_STATUS_V1_INVALID_ARGUMENT);
     try {
         TrackedReader(c, api).ReadTracedTarget(c.readGeneration, true);
+    } catch (const std::exception& e) {
+        return TrackedUnavailable(c,e.what());
     } catch (...) {
         return Status(CABBIRD_STATUS_V1_FAILED);
     }
     return cabbird::sdk::Ok();
 }
-CabbirdStatusV1 CABBIRD_CALL ReadMarksCallback(void* raw, const CabbirdIl2CppApiV1* api) noexcept {
+CabbirdStatusV1 CABBIRD_CALL ReadMarksCallback(void* raw, const CabbirdIl2CppApiV2* api) noexcept {
     auto& c = *static_cast<Context*>(raw);
     if (api == nullptr)
         return Status(CABBIRD_STATUS_V1_INVALID_ARGUMENT);
     try {
         TrackedReader(c, api).ReadMarks(c.readGeneration);
+    } catch (const std::exception& e) {
+        c.marks.store({});
+        return TrackedUnavailable(c,e.what());
     } catch (...) {
-        c.marks.store(std::make_shared<const std::vector<MapMark>>());
+        c.marks.store({});
         return Status(CABBIRD_STATUS_V1_FAILED);
     }
     return cabbird::sdk::Ok();
@@ -1716,16 +1713,43 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
             c.readTracked.store(false);
             c.teleportTracked.store(false);
             c.hotkeyTeleport.store(false);
+            // A pending cross-map transfer still owns its task id; visible
+            // coordinates belong to the old player generation and cannot be used.
+            ClearTaskTarget(c,false,false);
+            ClearTaskTarget(c,true,false);
             ReleaseMotionHold(c);
+        }
+        {
+            std::scoped_lock lock(c.settingsMutex);
+            c.effective = c.settings;
+            PublishEffectiveLocked(c);
+        }
+        c.hotkeys.Update();
+        if (c.readPositionRequested.exchange(false)) {
+            if (live) {
+                std::scoped_lock lock(c.settingsMutex);
+                c.settings.relative = c.effective.relative = 0;
+                std::copy(player.position,player.position+3,c.settings.position.begin());
+                SaveSettingsLocked(c);
+            } else LogFailure(c,c.text.Text("error.no_player","A controlled player is required"));
+        }
+        if (c.coordinateTeleportRequested.exchange(false)) {
+            if (live && c.teleport && !c.busy.load()) {
+                Model current;
+                current.player = player;
+                std::scoped_lock lock(c.settingsMutex);
+                Queue(c,current,player.entity_id,true);
+            } else if (!live) LogFailure(c,c.text.Text("error.no_player","A controlled player is required"));
         }
         if (live && (!c.worldActive || !c.gameRoles))
             c.rescan.store(true);
         c.worldActive = live;
         PollControlled(c, player);
+        UpdateExtras(c, player, delta);
         const bool hotkeyRead = c.hotkeyTeleport.exchange(false);
         const bool buttonRead = c.readTracked.exchange(false);
         const bool can_read =
-            live && c.il2cpp && c.il2cpp->with_runtime && c.dictionaryStride != 0;
+            live && c.mapIl2cpp && c.mapIl2cpp->with_runtime_v2;
         if (c.awaitingRead.load()) {
             c.readDeadline -= std::max(0.0, delta);
             if (can_read) {
@@ -1743,7 +1767,7 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
             if (can_read) {
                 c.tracked.store(std::shared_ptr<const TrackedTarget>{});
                 c.readGeneration = player.generation;
-                const auto status = c.il2cpp->with_runtime(c.il2cpp->user, ReadTrackedCallback, &c);
+                const auto status = c.mapIl2cpp->with_runtime_v2(c.mapIl2cpp->user, ReadTrackedCallback, &c);
                 const auto target = c.tracked.load();
                 if (!Succeeded(status) && (!target || target->generation != player.generation)) {
                     auto failed = std::make_shared<TrackedTarget>();
@@ -1808,9 +1832,11 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
             }
         }
         if (c.readTracedTarget.exchange(false)) {
+            ClearTaskTarget(c,false);
             if (can_read) {
                 c.readGeneration = player.generation;
-                static_cast<void>(c.il2cpp->with_runtime(c.il2cpp->user, ReadTracedTargetCallback, &c));
+                const auto status = c.mapIl2cpp->with_runtime_v2(c.mapIl2cpp->user, ReadTracedTargetCallback, &c);
+                if (!Succeeded(status)) ClearTaskTarget(c,false);
                 if (c.pendingTracedTarget.exchange(false)) {
                     if (!c.tracedTargetValid.load()) {
                         c.confirmReads = 0;
@@ -1841,9 +1867,11 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
             }
         }
         if (c.readSideTarget.exchange(false)) {
+            ClearTaskTarget(c,true);
             if (can_read) {
                 c.readGeneration = player.generation;
-                static_cast<void>(c.il2cpp->with_runtime(c.il2cpp->user, ReadSideTargetCallback, &c));
+                const auto status = c.mapIl2cpp->with_runtime_v2(c.mapIl2cpp->user, ReadSideTargetCallback, &c);
+                if (!Succeeded(status)) ClearTaskTarget(c,true);
                 if (c.pendingSideTarget.exchange(false)) {
                     if (c.sideTargetValid.load())
                         c.teleportSideTarget.store(true);
@@ -1857,7 +1885,7 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
         if (c.readMarks.exchange(false)) {
             if (can_read) {
                 c.readGeneration = player.generation;
-                static_cast<void>(c.il2cpp->with_runtime(c.il2cpp->user, ReadMarksCallback, &c));
+                static_cast<void>(c.mapIl2cpp->with_runtime_v2(c.mapIl2cpp->user, ReadMarksCallback, &c));
             } else {
                 LogFailure(c, c.text.Text("error.tracked_unavailable", "Tracked target reading is unavailable"));
             }
@@ -1876,7 +1904,7 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
 
             LogInfo(c, crossMap ? "the traced task stands in another map"
                                  : "the traced task stands in the map of the player");
-            if (crossMap && c.settings.crossMap != 0) {
+            if (crossMap && c.crossMapEnabled.load()) {
                 // The task stands in another map. The game has to load that
                 // map, so it is the game that takes the player there.
                 c.transferTracedTarget.store(true);
@@ -1922,8 +1950,8 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
                 LogInfo(c, "arrival: the map never changed");
             } else if (c.arrivalTimer <= 0.0) {
                 c.arrivalTimer = 0.5;
-                if (c.il2cpp && c.il2cpp->with_runtime)
-                    c.il2cpp->with_runtime(c.il2cpp->user, PollMapCallback, &c);
+                if (c.mapIl2cpp && c.mapIl2cpp->with_runtime_v2)
+                    c.mapIl2cpp->with_runtime_v2(c.mapIl2cpp->user, PollMapCallback, &c);
                 const auto now = c.currentMapId.load();
                 const auto before = c.mapBeforeTransfer.load();
                 if (now != 0 && before != 0 && now != before) {
@@ -1937,8 +1965,8 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
             }
         }
         if (c.transferTracedTarget.exchange(false)) {
-            if (c.il2cpp && c.il2cpp->with_runtime)
-                c.il2cpp->with_runtime(c.il2cpp->user, TransferTracedTargetCallback, &c);
+            if (c.mapIl2cpp && c.mapIl2cpp->with_runtime_v2)
+                c.mapIl2cpp->with_runtime_v2(c.mapIl2cpp->user, TransferTracedTargetCallback, &c);
             // The question of the game is looked for from the start, because
             // the player may press the button of the task at any moment.
             c.confirmDelay = 20.0;
@@ -1967,8 +1995,8 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
                 // because the player may need a moment for the button of the
                 // task.
                 c.confirmWait_ = 0.25;
-                if (c.il2cpp && c.il2cpp->with_runtime)
-                    c.il2cpp->with_runtime(c.il2cpp->user, ConfirmTransferCallback, &c);
+                if (c.mapIl2cpp && c.mapIl2cpp->with_runtime_v2)
+                    c.mapIl2cpp->with_runtime_v2(c.mapIl2cpp->user, ConfirmTransferCallback, &c);
             } else {
                 c.confirmWait_ -= std::max(0.0, delta);
             }
@@ -2012,7 +2040,7 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
         }
         if (const auto intent = c.intent.exchange({})) {
             if (intent->controlled)
-                ApplyControlled(c, intent->move, player);
+                StartExtraMove(c, intent->move, player, intent->ground, intent->closeMap);
             else {
                 c.mover.Apply(intent->move, player, c.entities, c.transforms);
                 if (!c.mover.Busy()) {
@@ -2065,9 +2093,7 @@ void DrawManualTab(Context& c, const Model* model, bool live, bool available) {
                  StringView(Format(c.text, "snapshot.current", "Current world pivot: ({0}, {1}, {2})",
                                    {Number(model->player.position[0]), Number(model->player.position[1]),
                                     Number(model->player.position[2])})));
-    ui->checkbox(ui->user,
-                 StringView(c.text.Text("settings.relative", "Relative to the current world pivot")),
-                 &s.relative);
+    DrawToggle(c,"settings.relative","Relative to the current world pivot",&Settings::relative);
     ui->input_double(ui->user, StringView(c.text.Text("settings.x", "X")), &s.position[0], 0, 0);
     ui->input_double(ui->user, StringView(c.text.Text("settings.y", "Y (up)")), &s.position[1], 0, 0);
     ui->input_double(ui->user, StringView(c.text.Text("settings.z", "Z")), &s.position[2], 0, 0);
@@ -2075,10 +2101,11 @@ void DrawManualTab(Context& c, const Model* model, bool live, bool available) {
                            StringView(c.text.Text("action.use_current", "Use current world position")), 0, 0,
                            live)) {
         s.relative = 0;
+        c.effective.relative = 0;
         std::copy(model->player.position, model->player.position + 3, s.position.begin());
     }
-    ui->checkbox(ui->user, StringView(c.text.Text("settings.set_rotation", "Also set world rotation")),
-                 &s.setRotation);
+    DrawToggle(c,"settings.snap-ground","Snap to ground",&Settings::snapGround);
+    DrawToggle(c,"settings.set_rotation","Also set world rotation",&Settings::setRotation);
     if (s.setRotation) {
         ui->input_double(ui->user, StringView(c.text.Text("settings.rx", "Euler X (degrees)")),
                          &s.rotation[0], 0, 0);
@@ -2092,8 +2119,7 @@ void DrawManualTab(Context& c, const Model* model, bool live, bool available) {
         Queue(c, *model, model->player.entity_id, true);
     ui->separator(ui->user);
     ui->text(ui->user, StringView(c.text.Text("roles.title", "Other player and role entities")));
-    ui->checkbox(ui->user, StringView(c.text.Text("settings.track_roles", "Track roles every 5 seconds")),
-                 &s.trackRoles);
+    DrawToggle(c,"settings.track_roles","Track roles every 5 seconds",&Settings::trackRoles);
     if (ui->button_enabled(ui->user, StringView(c.text.Text("roles.rescan", "Refresh role list")), 0, 0,
                            live && c.entities))
         c.rescan.store(true);
@@ -2150,50 +2176,8 @@ void DrawTrackedTab(Context& c, const Model* model, bool live, bool available) {
     const auto target = c.tracked.load();
     const auto empty = c.text.Text("value.empty", "-");
     const bool tracking = target && target->status == TrackedTarget::Status::Tracking;
-    const bool can_read = live && c.il2cpp && c.dictionaryStride != 0;
+    const bool can_read = live && c.mapIl2cpp;
     const bool can_teleport = available && c.teleport != nullptr && model != nullptr;
-    const bool can_bind =
-        c.input && c.input->snapshot && c.input->register_hotkey && c.input->release_hotkey;
-    const auto slot = c.captureSlot.load(std::memory_order_relaxed);
-    if (slot != 0) {
-        if (ui->frame_state && !(ui->frame_state(ui->user) & CABBIRD_UI_FRAME_V1_WINDOW_FOCUSED)) {
-            c.captureSlot.store(0);
-        } else if (c.input && c.input->snapshot) {
-            CabbirdInputSnapshotV1 snapshot{sizeof(snapshot)};
-            if (Succeeded(c.input->snapshot(c.input->user, &snapshot))) {
-                for (std::uint32_t vk = VK_BACK; vk <= 255; ++vk) {
-                    if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || !KeyDown(snapshot, vk) ||
-                        KeyDown(c.captured, vk))
-                        continue;
-                    c.captureSlot.store(0);
-                    if (vk == VK_ESCAPE)
-                        break;
-                    (slot == 3 ? c.settings.sideKey : slot == 2 ? c.settings.tracedKey : c.settings.trackedKey) =
-                        vk == VK_BACK ? 0 : vk;
-                    break;
-                }
-            }
-        }
-    }
-    const auto hotkey_button = [&](std::uint32_t which, std::uint32_t key, const char* labelKey,
-                                   const char* fallback, const char* id) {
-        std::string text = slot == which ? c.text.Text("hotkey.capture", "Press a key...")
-                                         : Format(c.text, labelKey, fallback, {VirtualKeyName(c, key)});
-        text += id;
-        if (ui->same_line)
-            ui->same_line(ui->user, 0.0f, 8.0f);
-        if (!ui->button_enabled(ui->user, StringView(text), 0, 0, can_bind))
-            return;
-        if (slot == which) {
-            c.captureSlot.store(0);
-        } else {
-            CabbirdInputSnapshotV1 snapshot{sizeof(snapshot)};
-            if (Succeeded(c.input->snapshot(c.input->user, &snapshot))) {
-                c.captured = snapshot;
-                c.captureSlot.store(which);
-            }
-        }
-    };
     const auto section = [&](const char* key, const char* fallback) {
         ui->text(ui->user, StringView(c.text.Text(key, fallback)));
     };
@@ -2228,7 +2212,6 @@ void DrawTrackedTab(Context& c, const Model* model, bool live, bool available) {
             StringView(c.text.Text("tracked.teleport", "Teleport controlled player to tracked target")), 0, 0,
             can_teleport && target_ready))
         c.teleportTracked.store(true);
-    hotkey_button(1, c.settings.trackedKey, "hotkey.label", "Hotkey: {0}", "###player-teleport.hotkey");
 
     ui->separator(ui->user);
     // The main-line task is always traced; a side task only when picked. Each resolves through its
@@ -2274,33 +2257,19 @@ void DrawTrackedTab(Context& c, const Model* model, bool live, bool available) {
     };
 
     // Whether the game is asked to take the player to another map.
-    {
-        int on = c.settings.crossMap != 0 ? 1 : 0;
-        if (ui->checkbox(ui->user,
-                         StringView(c.text.Text("settings.cross_map",
-                                               "Let the game take the player to another map")),
-                         &on)) {
-            c.settings.crossMap = on;
-            if (!c.config.Queue(Json(c.settings)))
-                LogFailure(c, c.text.Text("error.save", "Could not save player teleport settings"));
-        }
-    }
+    DrawToggle(c,"settings.cross_map","Let the game take the player to another map",&Settings::crossMap);
 
     section("tracked.section_main_task", "Main task target");
     if (ui->button_enabled(ui->user, StringView(c.text.Text("tracked.read_main_task", "Read main task")), 0, 0,
                            can_read))
         c.readTracedTarget.store(true);
     target_row(false);
-    hotkey_button(2, c.settings.tracedKey, "hotkey.label_traced", "Main task hotkey: {0}",
-                  "###player-teleport.hotkey-traced");
 
     section("tracked.section_side_task", "Side task target");
     if (ui->button_enabled(ui->user, StringView(c.text.Text("tracked.read_side_task", "Read side task")), 0, 0,
                            can_read))
         c.readSideTarget.store(true);
     target_row(true);
-    hotkey_button(3, c.settings.sideKey, "hotkey.label_side", "Side task hotkey: {0}",
-                  "###player-teleport.hotkey-side");
 
     ui->separator(ui->user);
     // Player-placed map markers live in MapStore.m_markInfoDic, which the node reader never sees.
@@ -2383,18 +2352,81 @@ void DrawTrackedTab(Context& c, const Model* model, bool live, bool available) {
             }
         }
     }
-}void DrawContent(Context& c) {
+}
+void DrawMapTab(Context& c, bool available) {
+    const auto* ui = c.ui;
+    DrawToggle(c,"settings.close-map","Close map after teleport",&Settings::closeMap);
+    if (ui->button_enabled(ui->user, StringView(c.text.Text("action.map-cursor", "Teleport to map cursor")),
+                           0, 0, available && c.mapIl2cpp)) c.mapTeleport.store(true);
+
+}
+void DrawPointsTab(Context& c, bool live, bool available) {
+    const auto* ui = c.ui;
+    if (!ui->input_text) return;
+    ui->input_text(ui->user, StringView(c.text.Text("points.name", "Point name")),
+                   c.pointName.data(), c.pointName.size(), 0);
+    if (ui->button_enabled(ui->user, StringView(c.text.Text("points.save", "Save current position")),
+                           0, 0, live))
+        c.savePointName.store(std::make_shared<const std::string>(c.pointName.data()));
+    ui->separator(ui->user);
+    ui->input_text(ui->user, StringView(c.text.Text("points.file", "Relative point file (.json / .tp)")),
+                   c.pointFile.data(), c.pointFile.size(), 0);
+    c.settings.pointFile = c.pointFile.data();
+    const bool file_available = !c.fileBusy.load() && c.storage && c.scheduler;
+    if (ui->button_enabled(ui->user, StringView(c.text.Text("points.import", "Import points")),
+                           0, 0, file_available)) QueuePointFile(c, PointFileOperation::Import);
+    if (ui->same_line) ui->same_line(ui->user, 0, 8);
+    const auto points = c.savedPoints.Snapshot();
+    if (ui->button_enabled(ui->user, StringView(c.text.Text("points.export", "Export points")),
+                           0, 0, file_available && !points->empty())) QueuePointFile(c, PointFileOperation::Export);
+    if (ui->button_enabled(ui->user, StringView(c.text.Text("points.directory", "Open point directory")),
+                           0, 0, file_available && !c.stateDirectory.empty()))
+        QueuePointFile(c, PointFileOperation::OpenDirectory);
+    ui->separator(ui->user);
+    if (ui->input_text(ui->user, StringView(c.text.Text("points.filter", "Filter points")),
+                        c.pointFilter.data(), c.pointFilter.size(), 0)) c.settings.pointPage = 0;
+    c.settings.pointFilter = c.pointFilter.data();
+    std::vector<std::size_t> matches;
+    for (std::size_t i = 0; i < points->size(); ++i)
+        if (c.settings.pointFilter.empty() || (*points)[i].name.find(c.settings.pointFilter) != std::string::npos)
+            matches.push_back(i);
+    const auto pages = std::max<std::size_t>(1, (matches.size() + 7) / 8);
+    c.settings.pointPage = static_cast<std::uint32_t>(std::min<std::size_t>(c.settings.pointPage, pages - 1));
+    const auto begin = static_cast<std::size_t>(c.settings.pointPage) * 8;
+    for (auto i = begin; i < std::min(matches.size(), begin + 8); ++i) {
+        const auto& point = (*points)[matches[i]];
+        ui->text(ui->user, StringView(Format(c.text, "points.row", "{0} [map {1}] ({2}, {3}, {4})",
+            {point.name, std::to_string(point.scene), Number(point.position[0]), Number(point.position[1]),
+             Number(point.position[2])})));
+        const auto id = "point-" + std::to_string(matches[i]);
+        if (ui->button_enabled(ui->user, StringView(c.text.Label("points.teleport", "Teleport", id)),
+                               0, 0, available)) c.savedTeleport.store(std::make_shared<const player_teleport::SavedPoint>(point));
+        if (ui->same_line) ui->same_line(ui->user, 0, 8);
+        if (ui->button_enabled(ui->user, StringView(c.text.Label("points.delete", "Delete", id + "-delete")), 0, 0, 1)) {
+            try { c.savedPoints.Remove(point); c.extraError.store({}); }
+            catch (const std::exception& error) { ExtraFailure(c, error.what()); }
+        }
+    }
+    if (ui->button_enabled(ui->user, StringView(c.text.Text("table.previous", "Previous page")),
+                           0, 0, c.settings.pointPage > 0)) --c.settings.pointPage;
+    if (ui->same_line) ui->same_line(ui->user, 0, 8);
+    if (ui->button_enabled(ui->user, StringView(c.text.Text("table.next", "Next page")),
+                           0, 0, c.settings.pointPage + 1 < pages)) ++c.settings.pointPage;
+}
+void DrawContent(Context& c) {
     auto& s = c.settings;
     const auto* ui = c.ui;
     Window window(ui, c.text.Label("window.title", "Player Teleport", "player-teleport"), s.width, s.height,
                   c.windowInitialized);
-    if (!window)
-        return;
+    if (!window) { c.hotkeys.CancelCapture(); return; }
+    if (const auto error = c.extraError.load())
+        ui->text(ui->user, StringView(Format(c.text, "error.operation", "Operation failed: {0}", {*error})));
     const auto model = c.model.load();
     const bool live = model && PlayerValid(model->player);
     const bool available = live && !c.busy.load();
     const bool tabs = ui->begin_tab_bar && ui->begin_tab_item && ui->end_tab_item && ui->end_tab_bar;
     if (tabs) {
+        bool hotkeysDrawn{};
         const int bar = ui->begin_tab_bar(ui->user, StringView("player-teleport.tabs"), 0);
         if (bar != 0) {
             if (ui->begin_tab_item(ui->user, StringView(c.text.Text("tab.manual", "Manual teleport")),
@@ -2407,38 +2439,41 @@ void DrawTrackedTab(Context& c, const Model* model, bool live, bool available) {
                 DrawTrackedTab(c, model.get(), live, available);
                 ui->end_tab_item(ui->user);
             }
+            if (ui->begin_tab_item(ui->user, StringView(c.text.Text("tab.map", "Map cursor")), nullptr, 0, 1)) {
+                DrawMapTab(c, available && c.teleport);
+                ui->end_tab_item(ui->user);
+            }
+            if (ui->begin_tab_item(ui->user, StringView(c.text.Text("tab.points", "Saved points")), nullptr, 0, 1)) {
+                DrawPointsTab(c, live, available && c.teleport);
+                ui->end_tab_item(ui->user);
+            }
+            if (ui->begin_tab_item(ui->user,StringView(c.text.Text("tab.hotkeys","Hotkeys")),nullptr,0,1)) {
+                hotkeysDrawn = true;
+                c.hotkeys.Draw(ui);
+                ui->end_tab_item(ui->user);
+            }
             ui->end_tab_bar(ui->user);
         }
+        if (!hotkeysDrawn) c.hotkeys.CancelCapture();
         return;
     }
     DrawManualTab(c, model.get(), live, available);
     ui->separator(ui->user);
     DrawTrackedTab(c, model.get(), live, available);
+    ui->separator(ui->user);
+    DrawMapTab(c, available && c.teleport);
+    ui->separator(ui->user);
+    DrawPointsTab(c, live, available && c.teleport);
+    ui->separator(ui->user);
+    c.hotkeys.Draw(ui);
 }
 void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1*) noexcept {
     try {
         auto& c = *static_cast<Context*>(raw);
+        std::scoped_lock lock(c.settingsMutex);
         const auto before = c.settings;
         DrawContent(c);
-        if (c.settings != before) {
-            c.tracking.store(c.settings.trackRoles != 0);
-            if (c.settings.trackedKey != before.trackedKey &&
-                !Succeeded(BindHotkey(c, 1, c.settings.trackedKey))) {
-                LogFailure(c, c.text.Text("error.hotkey", "Could not register the hotkey"));
-                c.settings.trackedKey = before.trackedKey;
-            }
-            if (c.settings.tracedKey != before.tracedKey &&
-                !Succeeded(BindHotkey(c, 2, c.settings.tracedKey))) {
-                LogFailure(c, c.text.Text("error.hotkey", "Could not register the hotkey"));
-                c.settings.tracedKey = before.tracedKey;
-            }
-            if (c.settings.sideKey != before.sideKey && !Succeeded(BindHotkey(c, 3, c.settings.sideKey))) {
-                LogFailure(c, c.text.Text("error.hotkey", "Could not register the hotkey"));
-                c.settings.sideKey = before.sideKey;
-            }
-            if (!c.config.Queue(Json(c.settings)))
-                LogFailure(c, c.text.Text("error.save", "Could not save player teleport settings"));
-        }
+        if (c.settings != before) SaveSettingsLocked(c);
     } catch (...) {
     }
 }
@@ -2463,6 +2498,42 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** output) n
             }
         } catch (...) {
         }
+        c->effective = c->settings;
+        PublishEffectiveLocked(*c);
+        const auto hotkeyStatus = BindFeatureHotkeys(*c,host);
+        if (!Succeeded(hotkeyStatus)) return hotkeyStatus;
+        c->lifecycle = Query<CabbirdGameLifecycleServiceV1>(host,CABBIRD_GAME_LIFECYCLE_SERVICE_V1_ID);
+        if (!c->lifecycle || !c->lifecycle->register_stop_cleanup || !c->lifecycle->unregister_stop_cleanup)
+            return Status(CABBIRD_STATUS_V1_UNAVAILABLE);
+        const auto points_status = c->savedPoints.Bind(host);
+        if (!Succeeded(points_status)) return points_status;
+        c->storage = Query<CabbirdStorageServiceV1>(host, CABBIRD_STORAGE_SERVICE_V1_ID);
+        c->scheduler = Query<CabbirdSchedulerServiceV1>(host, CABBIRD_SCHEDULER_SERVICE_V1_ID);
+        if (!c->storage || !c->storage->read || !c->storage->write_atomic ||
+            !c->scheduler || !c->scheduler->schedule) return Status(CABBIRD_STATUS_V1_UNAVAILABLE);
+        const auto ground_profile = cabbird::sdk::LoadProfile(cabbird::sdk::Host(host), "compatibility.profile.json",
+            {"ap", "GameAssembly.dll", "il2cpp", "player-teleport-ground-v1"});
+        if (ground_profile) {
+            try {
+                const auto mask = ground_profile.value().Value("collisionMask", INT32_MAX);
+                if (!mask) throw std::runtime_error("Ground collision mask must include a physics layer");
+                c->collisionMask = static_cast<std::int32_t>(mask);
+            } catch (const std::exception& error) { c->groundProfileError = error.what(); }
+        } else c->groundProfileError = ground_profile.error();
+        if (const auto* state = Query<CabbirdPluginStateServiceV1>(host, CABBIRD_PLUGIN_STATE_SERVICE_V1_ID);
+            state && state->directory) {
+            std::size_t size{};
+            if (Succeeded(state->directory(state->user, nullptr, &size)) && size <= 32768) {
+                std::string path(size, '\0');
+                if (Succeeded(state->directory(state->user, path.data(), &size)) && size <= path.size()) {
+                    path.resize(size);
+                    while (!path.empty() && path.back() == '\0') path.pop_back();
+                    c->stateDirectory = std::move(path);
+                }
+            }
+        }
+        std::copy(c->settings.pointFile.begin(), c->settings.pointFile.end(), c->pointFile.begin());
+        std::copy(c->settings.pointFilter.begin(), c->settings.pointFilter.end(), c->pointFilter.begin());
         c->player = Query<CabbirdUnityPlayerServiceV1>(host, CABBIRD_UNITY_PLAYER_SERVICE_V1_ID);
         if (c->player && !c->player->snapshot)
             c->player = nullptr;
@@ -2476,72 +2547,44 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** output) n
         c->transforms = Query<CabbirdUnityTransformServiceV1>(host, CABBIRD_UNITY_TRANSFORM_SERVICE_V1_ID);
         if (c->transforms && (!c->transforms->resolve || !c->transforms->position))
             c->transforms = nullptr;
-        c->il2cpp = Query<CabbirdIl2CppServiceV1>(host, CABBIRD_IL2CPP_SERVICE_V1_ID);
-        if (c->il2cpp && !c->il2cpp->with_runtime)
-            c->il2cpp = nullptr;
-        c->input = Query<CabbirdInputServiceV1>(host, CABBIRD_INPUT_SERVICE_V1_ID);
-        if (c->input && (!c->input->snapshot || !c->input->register_hotkey || !c->input->release_hotkey))
-            c->input = nullptr;
+        const auto extended = cabbird::sdk::Host(host).Query<CabbirdIl2CppServiceV2>(CABBIRD_IL2CPP_SERVICE_V1_ID, 2);
+        if (extended && extended->struct_size >= sizeof(CabbirdIl2CppServiceV2) && extended->with_runtime_v2)
+            c->mapIl2cpp = extended.get();
         c->motion = Query<CabbirdUnityPlayerMotionServiceV1>(host, CABBIRD_UNITY_PLAYER_MOTION_SERVICE_V1_ID);
         if (c->motion && (!c->motion->acquire || !c->motion->release))
             c->motion = nullptr;
-        const auto profile = cabbird::sdk::LoadProfile(
-            cabbird::sdk::Host(host), "compatibility.profile.json",
-            cabbird::sdk::ProfileContract{"ap", "GameAssembly.dll", "il2cpp",
-                                          "player-teleport-tracked-target-v1"});
-        if (profile) {
-            try {
-                c->dictionaryStride = profile.value().Value("storeDictionaryEntryStride", 64, 4);
-                c->dictionaryValueOffset = profile.value().Value("storeDictionaryValueOffset", 64, 8);
-            } catch (...) {
-                c->dictionaryStride = 0;
-            }
-            if (c->dictionaryStride < c->dictionaryValueOffset + sizeof(void*))
-                c->dictionaryStride = 0;
-        } else {
-            LogFailure(*c, std::string("tracked target profile: ") + profile.error());
-        }
-        if (c->dictionaryStride == 0)
+        if (!c->mapIl2cpp)
             LogFailure(*c, c->text.Text("error.tracked_unavailable", "Tracked target reading is unavailable"));
         c->mover.Bind(host);
         if (!c->player || !c->teleport || !c->entities || !c->transforms || !c->mover.Available())
             LogFailure(*c, c->text.Text("error.services", "Player teleport services unavailable"));
-        c->tracking.store(c->settings.trackRoles != 0);
+        const auto cleanupStatus = c->lifecycle->register_stop_cleanup(c->lifecycle->user,Cleanup,c.get(),&c->cleanup);
+        if (!Succeeded(cleanupStatus)) return cleanupStatus;
         *output = c.release();
         return cabbird::sdk::Ok();
     } catch (...) {
         return Status(CABBIRD_STATUS_V1_FAILED);
     }
 }
-CabbirdStatusV1 CABBIRD_CALL Start(void* raw) noexcept {
-    auto& c = *static_cast<Context*>(raw);
-    if (c.input && c.settings.trackedKey != 0 && !Succeeded(BindHotkey(c, 1, c.settings.trackedKey)))
-        LogFailure(c, c.text.Text("error.hotkey", "Could not register the hotkey"));
-    if (c.input && c.settings.tracedKey != 0 && !Succeeded(BindHotkey(c, 2, c.settings.tracedKey)))
-        LogFailure(c, c.text.Text("error.hotkey", "Could not register the hotkey"));
-    if (c.input && c.settings.sideKey != 0 && !Succeeded(BindHotkey(c, 3, c.settings.sideKey)))
-        LogFailure(c, c.text.Text("error.hotkey", "Could not register the hotkey"));
+CabbirdStatusV1 CABBIRD_CALL Start(void*) noexcept {
     return cabbird::sdk::Ok();
 }
 CabbirdStatusV1 CABBIRD_CALL Stop(void* raw, std::uint32_t) noexcept {
-    auto& c = *static_cast<Context*>(raw);
-    c.captureSlot.store(0);
-    ReleaseMotionHold(c);
-    if (c.input) {
-        std::scoped_lock lock(c.hotkeyMutex);
-        for (auto* handle : {&c.trackedHotkey, &c.tracedHotkey, &c.sideHotkey}) {
-            if (handle->id == 0)
-                continue;
-            const auto status = c.input->release_hotkey(c.input->user, *handle);
-            if (!Succeeded(status) && status.code != CABBIRD_STATUS_V1_NOT_FOUND)
-                LogFailure(c, c.text.Text("error.hotkey", "Could not register the hotkey"));
-            *handle = {};
+    try {
+        auto& c = *static_cast<Context*>(raw);
+        ReleaseMotionHold(c);
+        const bool hotkeysSaved = c.hotkeys.Stop();
+        const bool pointsSaved = c.savedPoints.Stop();
+        const bool settingsSaved = c.config.Stop();
+        if (c.cleanup.id) {
+            const auto status = c.lifecycle->unregister_stop_cleanup(c.lifecycle->user,c.cleanup);
+            if (!Succeeded(status) && status.code != CABBIRD_STATUS_V1_NOT_FOUND) return status;
+            c.cleanup = {};
         }
-    }
-    if (c.config.Stop())
-        return cabbird::sdk::Ok();
-    try { LogFailure(c, c.text.Text("error.save", "Could not save player teleport settings")); } catch (...) {}
-    return Status(CABBIRD_STATUS_V1_FAILED);
+        if (hotkeysSaved && pointsSaved && settingsSaved) return cabbird::sdk::Ok();
+        LogFailure(c,c.text.Text("error.save","Could not save player teleport settings"));
+        return Status(CABBIRD_STATUS_V1_FAILED);
+    } catch (...) { return Status(CABBIRD_STATUS_V1_FAILED); }
 }
 void CABBIRD_CALL Unload(void* raw) noexcept {
     try {
@@ -2559,7 +2602,7 @@ CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(CabbirdPlug
           cabbird::sdk::StringView("cabbird.player-teleport"),
           cabbird::sdk::StringView("Player Teleport"),
           cabbird::sdk::StringView("Cabbird"),
-          cabbird::sdk::StringView("1.2.2"),
+          cabbird::sdk::StringView("1.3.0"),
           Load,
           Start,
           Stop,

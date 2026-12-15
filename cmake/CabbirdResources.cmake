@@ -40,6 +40,66 @@ configure_file(
     "${CABBIRD_GENERATED_DIR}/cabbird/i18n_embedded_catalog.hpp"
     @ONLY)
 
+function(cabbird_encode_notice_payload input_file out_bytes_var out_size_var)
+    if(NOT EXISTS "${input_file}")
+        message(FATAL_ERROR "Missing notice document: ${input_file}")
+    endif()
+    file(READ "${input_file}" raw_hex HEX)
+    string(LENGTH "${raw_hex}" hex_len)
+    math(EXPR byte_count "${hex_len} / 2")
+    if(byte_count LESS 1)
+        message(FATAL_ERROR "Notice document is empty: ${input_file}")
+    endif()
+    set(result "")
+    set(idx 0)
+    while(idx LESS byte_count)
+        math(EXPR pos "${idx} * 2")
+        string(SUBSTRING "${raw_hex}" ${pos} 2 byte_hex)
+        math(EXPR t "(${idx} + 1) * 1103515245 + 12345")
+        math(EXPR mask "(((${t} >> 16) ^ (${t} >> 8) ^ (${idx} * 37 + 91)) & 255)")
+        math(EXPR enc "(((0x${byte_hex} ^ ${mask}) + (${idx} & 31)) & 255)")
+        if(idx GREATER 0)
+            math(EXPR col "${idx} % 16")
+            if(col EQUAL 0)
+                string(APPEND result ",\n    ")
+            else()
+                string(APPEND result ", ")
+            endif()
+        endif()
+        string(APPEND result "${enc}")
+        math(EXPR idx "${idx} + 1")
+    endwhile()
+    set(${out_bytes_var} "${result}" PARENT_SCOPE)
+    set(${out_size_var} "${byte_count}" PARENT_SCOPE)
+endfunction()
+
+set(CABBIRD_NOTICE_EN_US_FILE "${CMAKE_SOURCE_DIR}/notices/first-run.en-US.md")
+set(CABBIRD_NOTICE_ZH_CN_FILE "${CMAKE_SOURCE_DIR}/notices/first-run.zh-CN.md")
+set(CABBIRD_NOTICE_ZH_TW_FILE "${CMAKE_SOURCE_DIR}/notices/first-run.zh-TW.md")
+set(CABBIRD_NOTICE_TEMPLATE_FILE "${CMAKE_SOURCE_DIR}/cmake/embedded_notice_payload.hpp.in")
+set(CABBIRD_NOTICE_OUTPUT_FILE "${CABBIRD_GENERATED_DIR}/cabbird/embedded_notice_payload.hpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CABBIRD_NOTICE_EN_US_FILE}"
+    "${CABBIRD_NOTICE_ZH_CN_FILE}"
+    "${CABBIRD_NOTICE_ZH_TW_FILE}"
+    "${CABBIRD_NOTICE_TEMPLATE_FILE}")
+if(NOT EXISTS "${CABBIRD_NOTICE_OUTPUT_FILE}"
+   OR "${CABBIRD_NOTICE_EN_US_FILE}" IS_NEWER_THAN "${CABBIRD_NOTICE_OUTPUT_FILE}"
+   OR "${CABBIRD_NOTICE_ZH_CN_FILE}" IS_NEWER_THAN "${CABBIRD_NOTICE_OUTPUT_FILE}"
+   OR "${CABBIRD_NOTICE_ZH_TW_FILE}" IS_NEWER_THAN "${CABBIRD_NOTICE_OUTPUT_FILE}"
+   OR "${CABBIRD_NOTICE_TEMPLATE_FILE}" IS_NEWER_THAN "${CABBIRD_NOTICE_OUTPUT_FILE}")
+    cabbird_encode_notice_payload("${CABBIRD_NOTICE_EN_US_FILE}"
+        CABBIRD_NOTICE_EN_US_BYTES CABBIRD_NOTICE_EN_US_SIZE)
+    cabbird_encode_notice_payload("${CABBIRD_NOTICE_ZH_CN_FILE}"
+        CABBIRD_NOTICE_ZH_CN_BYTES CABBIRD_NOTICE_ZH_CN_SIZE)
+    cabbird_encode_notice_payload("${CABBIRD_NOTICE_ZH_TW_FILE}"
+        CABBIRD_NOTICE_ZH_TW_BYTES CABBIRD_NOTICE_ZH_TW_SIZE)
+    configure_file(
+        "${CABBIRD_NOTICE_TEMPLATE_FILE}"
+        "${CABBIRD_NOTICE_OUTPUT_FILE}"
+        @ONLY)
+endif()
+
 set(CABBIRD_SCHEMA_DIR "${CMAKE_SOURCE_DIR}/schemas")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CABBIRD_SCHEMA_DIR}/plugin-manifest.schema.json"
@@ -96,6 +156,12 @@ configure_file(
 set(CABBIRD_PLATFORM_UI_RESOURCES_RC "${CABBIRD_GENERATED_DIR}/platform_ui_resources.rc")
 configure_file("${CMAKE_SOURCE_DIR}/cmake/platform_ui_resources.rc.in"
     "${CABBIRD_PLATFORM_UI_RESOURCES_RC}" @ONLY)
+
+file(READ "${CMAKE_SOURCE_DIR}/logo-header.png" cabbird_platform_logo_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," cabbird_platform_logo_bytes
+    "${cabbird_platform_logo_hex}")
+file(WRITE "${CABBIRD_GENERATED_DIR}/platform_logo_embedded.hpp"
+    "#pragma once\n\n#include <cstddef>\n#include <cstdint>\n\nnamespace cabbird::embedded {\n\ninline constexpr std::uint8_t kPlatformLogoBytes[]{\n${cabbird_platform_logo_bytes}};\n\ninline constexpr std::size_t kPlatformLogoSize = sizeof(kPlatformLogoBytes);\n\n}  // namespace cabbird::embedded\n")
 
 set(CABBIRD_SOURCE_COMMIT "")
 set(CABBIRD_SOURCE_DIRTY true)

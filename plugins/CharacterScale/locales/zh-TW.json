@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "plugin.description": "調整目前操控角色的模型大小，支援滑桿、精確輸入與方向鍵，倍率不設上限；可讓相機隨模型後移，各模型分別記住原始大小，拍照模式和大世界分開套用；視窗快捷鍵預設未綁定，停用時還原原始大小",
+    "window.title": "角色模型放大",
+    "settings.enabled": "放大角色模型",
+    "settings.factor": "模型倍率（滑桿）",
+    "settings.factor_exact": "精確倍率",
+    "settings.camera": "相機隨模型後退",
+    "settings.reset": "恢復原始尺寸",
+    "status.unavailable": "角色模型服務不可用",
+    "status.camera_unavailable": "此版本無法啟用相機跟隨",
+    "log.apply_failed": "角色模型放大設定縮放失敗",
+    "log.restore_failed": "角色模型恢復原始尺寸失敗",
+    "log.save_failed": "角色模型設定無法排隊儲存",
+    "log.draw_failed": "角色模型視窗更新失敗",
+    "log.camera_failed": "角色模型無法啟用相機跟隨",
+    "log.camera_enabled": "角色模型放大：相機跟隨已啟用，相機後退 {0} 公尺",
+    "log.camera_idle": "角色模型放大：LateUpdate 後鉤子已安裝，但未在遊戲執行緒上執行任何一次",
+    "log.camera_not_installed": "角色模型放大：LateUpdate 後鉤子未能安裝，相機跟隨無法執行",
+    "status.camera_conflict": "相機跟隨已停用：另一個插件佔用了 LateUpdate 後的鉤子",
+    "hotkey.toggle": "視窗快捷鍵：{0}",
+    "hotkey.clear": "清除快捷鍵",
+    "hotkey.none": "未綁定",
+    "hotkey.capture": "請按下快捷鍵…",
+    "hotkey.error": "無法綁定該快捷鍵，可能已被佔用",
+    "settings.arrows": "方向鍵可調整倍率"
+  }
+}

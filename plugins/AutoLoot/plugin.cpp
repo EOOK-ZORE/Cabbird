@@ -1,4 +1,8 @@
 #include "cabbird/plugin_support/automation.hpp"
+#include "item_pickup.hpp"
+#include "cabbird/plugin_support/feature_hotkeys.hpp"
+#include "cabbird/plugin_support/exploration_status.hpp"
+#include "cabbird/sdk/services/game_lifecycle.h"
 #include <cstring>
 #include <unordered_set>
 #include <vector>
@@ -10,24 +14,39 @@ using namespace cabbird::plugins::automation;
 using sdk::StringView;
 using sdk::Succeeded;
 constexpr auto kId = "cabbird.auto-loot";
+constexpr float kMaximumGather = 40.f;
 constexpr float kMaximumDistance = 200.f;
 
 struct Settings {
-    int enabled{};
+    int enabled{}, items{1}, breakable{1};
     float distance{kMaximumDistance};
+    // Chopping and mining reach further than a pickup, so they have their own slider.
+    float gatherDistance{12.f};
     // Chests, collections, astraxioms and every default interaction. The last one is off: it is
     // the switch that also clicks what is not a chest.
     std::array<int, 4> categories{1, 1, 1, 0};
+    std::array<int, 8> itemCategories{1, 0, 1, 0, 0, 1, 0, 1};
+    int books{1}, maxSends{3};
+    float interval{0.5f};
     bool operator==(const Settings&) const = default;
 };
 // Written by hand: an older build stored five switches, and the fourth one (chest hints) is gone.
 // Reading it by meaning keeps the switches a player already chose instead of resetting them.
 void to_json(Json& j, const Settings& s) {
-    j = {{"enabled", s.enabled}, {"distance", s.distance}, {"categories", s.categories}};
+    j = {{"enabled", s.enabled}, {"items", s.items}, {"breakable", s.breakable}, {"distance", s.distance}, {"gatherDistance", s.gatherDistance},
+         {"categories", s.categories}, {"itemCategories", s.itemCategories}, {"books", s.books},
+         {"interval", s.interval}, {"maxSends", s.maxSends}};
 }
 void from_json(const Json& j, Settings& s) {
     s.enabled = j.value("enabled", s.enabled);
+    s.items = j.value("items", s.items);
+    s.breakable = j.value("breakable", s.breakable);
     s.distance = j.value("distance", s.distance);
+    s.gatherDistance = j.value("gatherDistance", 12.f);
+    s.itemCategories = j.value("itemCategories", s.itemCategories);
+    s.books = j.value("books", s.books);
+    s.interval = j.value("interval", s.interval);
+    s.maxSends = j.value("maxSends", s.maxSends);
     const auto found = j.find("categories");
     if (found == j.end() || !found->is_array()) return;
     const auto& stored = *found;
@@ -42,11 +61,18 @@ void from_json(const Json& j, Settings& s) {
     }
 }
 Json Schema() {
-    return ObjectSchema({{"enabled", ToggleSchema()}, {"distance", NumberSchema(1, kMaximumDistance)},
-        {"categories", ArraySchema(4, ToggleSchema())}});
+    auto schema = ObjectSchema({{"enabled", ToggleSchema()}, {"items", ToggleSchema()}, {"breakable", ToggleSchema()}, {"distance", NumberSchema(1, kMaximumDistance)},
+        {"categories", ArraySchema(4, ToggleSchema())}, {"gatherDistance", NumberSchema(1, kMaximumGather)},
+        {"itemCategories", ArraySchema(8, ToggleSchema())}, {"books", ToggleSchema()},
+        {"interval", NumberSchema(0, 3)}, {"maxSends", {{"type", "integer"}, {"minimum", 1}, {"maximum", 8}}}});
+    schema["required"] = {"enabled", "distance", "categories", "gatherDistance"};
+    return schema;
 }
 bool Valid(const Settings& s) {
-    return Toggle(s.enabled) && Range(s.distance, 1, kMaximumDistance) && std::all_of(s.categories.begin(), s.categories.end(), Toggle);
+    return Toggle(s.enabled) && Toggle(s.items) && Toggle(s.breakable) && Range(s.distance, 1, kMaximumDistance) && Range(s.gatherDistance, 1, kMaximumGather) &&
+        Range(s.interval, 0, 3) && s.maxSends >= 1 && s.maxSends <= 8 && Toggle(s.books) &&
+        std::all_of(s.itemCategories.begin(), s.itemCategories.end(), Toggle) &&
+        std::all_of(s.categories.begin(), s.categories.end(), Toggle);
 }
 // The two plain classes are the ones the plugin has always taken; world chests arrive as the
 // default class instead, and chest-specific classes all end with `ChestAction`.
@@ -57,8 +83,10 @@ bool EndsWith(std::string_view text, std::string_view suffix) {
     return text.size() >= suffix.size() && text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 bool Accept(const Settings& s, std::string_view action) {
+    // Loose item entities are filtered by ItemPickup; interactive collections have their own switch.
+    if (action == kCollectionAction) return s.categories[1] != 0;
     // A gathering node answers a hit rather than a button, but it is collected all the same.
-    if (action == kCollectionAction || action.ends_with(".HitCollectionAction")) return s.categories[1] != 0;
+    if (action.ends_with(".HitCollectionAction")) return s.breakable && s.categories[1] != 0;
     if (action == kAstraxiomAction) return s.categories[2] != 0;
     // The default class carries the world chests as well as the plain interactions, so both the
     // chest switch and the "all default interactions" switch reach it.
@@ -187,7 +215,8 @@ public:
         std::int32_t objectType{};
         auto* typeField = r.Functions().il2cpp_class_get_field_from_name(
             r.Functions().il2cpp_object_get_class(unit), "ObjectType");
-        if (typeField == nullptr) return false;
+        if (typeField == nullptr || r.TypeName(r.Functions().il2cpp_field_get_type(typeField)) !=
+                "Lens.Gameplay.Modules.Azur.EWorldObjectType") return false;
         r.Functions().il2cpp_field_get_value(unit, typeField, &objectType);
         return std::find(types_.begin(), types_.end(), objectType) != types_.end();
     }
@@ -200,6 +229,30 @@ public:
             if (dx * dx + dy * dy + dz * dz <= radius * radius) return true;
         }
         return false;
+    }
+    // The four readings, with their answer kept for a moment: the model name walk costs several
+    // Unity calls and the unit registry walk costs a dictionary, and neither changes every frame.
+    bool MatchesAny(Metadata& m, const Runtime& r, CabbirdIl2CppObjectV1* interaction,
+                    std::string* reason = nullptr) {
+        const auto sid = m.Value<std::int32_t>(r, interaction, "GetSID", "System.Int32");
+        const auto now = GetTickCount64();
+        if (const auto found = cache_.find(sid); found != cache_.end() && now - found->second.second < 5000) {
+            if (reason != nullptr) *reason = found->second.first ? "cached" : "";
+            return found->second.first;
+        }
+        const auto id = IdOf(m, r, interaction);
+        std::string why;
+        bool chest{};
+        if (Contains(id)) { chest = true; why = "map-id"; }
+        else if (MatchesUnit(m, r, id)) { chest = true; why = "unit"; }
+        else {
+            const auto point = m.Value<Vec3>(r, interaction, "GetWorldPosition", "UnityEngine.Vector3");
+            if (NearChest({point.x, point.y, point.z}, 2.5)) { chest = true; why = "place"; }
+            else if (NamedAsChest(m, r, interaction)) { chest = true; why = "name"; }
+        }
+        if (cache_.size() < 256) cache_[sid] = {chest, now};
+        if (reason != nullptr) *reason = why;
+        return chest;
     }
     // True when the interaction or the objects under it are named after a chest model.
     bool NamedAsChest(Metadata& m, const Runtime& r, CabbirdIl2CppObjectV1* interaction) const {
@@ -270,32 +323,19 @@ private:
         CabbirdIl2CppObjectV1* dictionary = nullptr;
         api.il2cpp_field_get_value(manager, dictField, &dictionary);
         if (dictionary == nullptr) return false;
-        auto* dictionaryClass = api.il2cpp_object_get_class(dictionary);
-        auto* countField = api.il2cpp_class_get_field_from_name(dictionaryClass, "_count");
-        auto* entriesField = api.il2cpp_class_get_field_from_name(dictionaryClass, "_entries");
-        if (countField == nullptr || entriesField == nullptr) return false;
-        std::int32_t count{};
-        api.il2cpp_field_get_value(dictionary, countField, &count);
-        CabbirdIl2CppObjectV1* entries = nullptr;
-        api.il2cpp_field_get_value(dictionary, entriesField, &entries);
-        if (entries == nullptr || count <= 0) return false;
-        const auto* base =
-            reinterpret_cast<const std::uint8_t*>(entries) + api.il2cpp_array_object_header_size();
-        const auto wanted = static_cast<std::uint64_t>(id);
-        for (std::int32_t row{}; row < count; ++row) {
-            // Dictionary entry of a ulong key: hash, next, key, value.
-            const auto* item = base + static_cast<std::size_t>(row) * 24;
-            std::int32_t hash{};
-            std::uint64_t key{};
-            CabbirdIl2CppObjectV1* candidate = nullptr;
-            std::memcpy(&hash, item, sizeof(hash));
-            std::memcpy(&key, item + 8, sizeof(key));
-            std::memcpy(&candidate, item + 16, sizeof(candidate));
-            if (hash < 0 || candidate == nullptr || key != wanted) continue;
-            unit = candidate;
-            return true;
-        }
-        return false;
+        // Let the managed dictionary own its entry layout instead of copying
+        // the runtime-specific ulong-key entry stride and field offsets.
+        const auto dictionaryType = r.TypeName(api.il2cpp_field_get_type(dictField));
+        constexpr std::string_view prefix = "System.Collections.Generic.Dictionary<System.UInt64,";
+        if (!dictionaryType.starts_with(prefix) || !dictionaryType.ends_with('>')) return false;
+        const auto valueType = dictionaryType.substr(prefix.size(), dictionaryType.size() - prefix.size() - 1);
+        if (!valueType.starts_with("Azur.Gameplay.Units.")) return false;
+        const auto outputType = valueType + "&";
+        const auto* lookup = m.Member(r, dictionary, "TryGetValue", "System.Boolean",
+            {"System.UInt64", outputType.c_str()});
+        auto wanted = static_cast<std::uint64_t>(id);
+        void* arguments[]{&wanted, &unit};
+        return m.Unbox<bool>(r, m.Invoke(r, lookup, dictionary, arguments), "System.Boolean") && unit;
     }
     const CabbirdMethodInfoV1* byType_{};
     const CabbirdMethodInfoV1* host_{};
@@ -305,6 +345,7 @@ private:
     std::vector<std::int32_t> types_;
     std::unordered_set<std::int32_t> ids_;
     std::vector<std::array<double, 3>> places_;
+    std::unordered_map<std::int32_t, std::pair<bool, std::uint64_t>> cache_;
     std::uintptr_t placesLocal_{};
     bool ready_{};
 };
@@ -312,14 +353,20 @@ struct Context {
     explicit Context(const CabbirdHostApiV1* host) : text(host) {}
     sdk::Localizer text;
     ConfigStore config;
-    Settings settings;
+    Settings settings, effective;
+    std::mutex settingsMutex;
+    FeatureHotkeys hotkeys;
+    ExplorationStatus exploration;
     std::atomic<std::shared_ptr<const Settings>> options;
     const CabbirdCoreServiceV1* core{};
-    const CabbirdIl2CppServiceV1* il2cpp{};
+    const CabbirdIl2CppServiceV2* il2cpp{};
     const CabbirdUnityMetadataServiceV1* metadata{};
     const CabbirdUnityPlayerServiceV1* player{};
     const CabbirdHookServiceV1* hooks{};
     const CabbirdWindowServiceV1* windows{};
+    const CabbirdGameLifecycleServiceV1* lifecycle{};
+    CabbirdGenerationHandleV1 cleanup{};
+    auto_loot::ItemPickup itemPickup;
     CabbirdGenerationHandleV1 window{};
     Metadata methods;
     ChestObjects chests;
@@ -329,17 +376,54 @@ struct Context {
     Hook update;
     std::atomic<bool> running{}, updated{};
     ULONGLONG next{};
-    ULONGLONG reportNext{};
     std::mutex logMutex;
     std::string lastFailure;
 };
 std::atomic<Context*> g_active{};
-void Failure(Context& c, std::string_view reason) {
-    std::scoped_lock lock(c.logMutex);
-    if (c.lastFailure == reason) return;
-    c.lastFailure = reason;
-    const auto line = std::string("Auto Loot: UNAVAILABLE: ") + std::string(reason);
-    c.core->log(c.core->user, CABBIRD_CORE_LOG_LEVEL_V1_WARNING, StringView(line));
+void Failure(Context& c, std::string_view reason) noexcept {
+    try {
+        std::scoped_lock lock(c.logMutex);
+        if (c.lastFailure == reason) return;
+        c.lastFailure = reason;
+        const auto line = std::string("Auto Loot: UNAVAILABLE: ") + std::string(reason);
+        c.core->log(c.core->user, CABBIRD_CORE_LOG_LEVEL_V1_WARNING, StringView(line));
+    } catch (...) {}
+}
+CabbirdStatusV1 BindHotkeys(Context& c, const CabbirdHostApiV1* host) {
+    std::vector<FeatureHotkeys::Entry> entries;
+    const auto toggle = [&](const char* id, const char* key, const char* english, auto field) {
+        entries.push_back({id, key, english,
+            [&c, field] { std::scoped_lock lock(c.settingsMutex); return field(c.settings) != 0; },
+            [&c, field](bool value, bool transient) {
+                field(c.effective) = value ? 1 : 0;
+                if (transient) return;
+                std::scoped_lock lock(c.settingsMutex); field(c.settings) = value ? 1 : 0;
+                c.options.store(std::make_shared<const Settings>(c.settings));
+                Require(c.config.Queue(Json(c.settings)), "Hotkey settings could not be queued");
+            }, {}, {}});
+    };
+    toggle("pickup.enabled", "settings.enabled", "Enable auto loot", [](Settings& s) -> int& { return s.enabled; });
+    toggle("pickup.items", "settings.items", "Loose items", [](Settings& s) -> int& { return s.items; });
+    toggle("pickup.breakable", "settings.breakable", "Breakable resources", [](Settings& s) -> int& { return s.breakable; });
+    toggle("pickup.chests", "settings.chests", "Enemy chests", [](Settings& s) -> int& { return s.categories[0]; });
+    toggle("pickup.oculus", "settings.astraxioms", "Astraxioms", [](Settings& s) -> int& { return s.categories[2]; });
+    toggle("pickup.books", "settings.books", "Books and voice records", [](Settings& s) -> int& { return s.books; });
+    toggle("pickup.material", "items.material", "Materials and food", [](Settings& s) -> int& { return s.itemCategories[0]; });
+    toggle("pickup.pet", "items.pet", "Kibo", [](Settings& s) -> int& { return s.itemCategories[1]; });
+    toggle("pickup.currency", "items.currency", "Currency", [](Settings& s) -> int& { return s.itemCategories[2]; });
+    toggle("pickup.building", "items.building", "Home buildings", [](Settings& s) -> int& { return s.itemCategories[3]; });
+    toggle("pickup.egg", "items.egg", "Kibo eggs", [](Settings& s) -> int& { return s.itemCategories[4]; });
+    toggle("pickup.equipment", "items.equipment", "Equipment", [](Settings& s) -> int& { return s.itemCategories[5]; });
+    toggle("pickup.quest", "items.quest", "Quest items", [](Settings& s) -> int& { return s.itemCategories[6]; });
+    toggle("pickup.tool", "items.tool", "Gathering tools", [](Settings& s) -> int& { return s.itemCategories[7]; });
+    return c.hotkeys.Bind(host, c.text, std::move(entries));
+}
+CabbirdStatusV1 CABBIRD_CALL Cleanup(void* raw) noexcept {
+    auto& c = *static_cast<Context*>(raw);
+    c.running.store(false, std::memory_order_release);
+    if (!c.hotkeys.ReleaseHolds()) return Status(CABBIRD_STATUS_V1_FAILED);
+    c.itemPickup.Reset();
+    return Ok();
 }
 using UpdateFn = void(CABBIRD_CALL*)(Object*, float, const Method*);
 void CABBIRD_CALL InteractUpdate(Object* self, float delta, const Method* method) noexcept {
@@ -354,19 +438,21 @@ void CABBIRD_CALL InteractUpdate(Object* self, float delta, const Method* method
         if (c->running.load(std::memory_order_acquire)) c->updated.store(true, std::memory_order_release);
     } catch (...) {}
 }
-CabbirdStatusV1 CABBIRD_CALL Tick(void* raw, const CabbirdIl2CppApiV1* api) noexcept {
+CabbirdStatusV1 CABBIRD_CALL Tick(void* raw, const CabbirdIl2CppApiV2* api) noexcept {
     auto& c = *static_cast<Context*>(raw);
     try {
-        Require(ApiAvailable(api), "IL2CPP API unavailable");
-        const Runtime runtime(*api);
+        Require(api && api->struct_size >= sizeof(*api) && api->api_version == 2 && ApiAvailable(&api->v1), "IL2CPP API unavailable");
+        const Runtime runtime(api->v1);
         if (!c.update.handle.id) {
             const auto target = Native(c.metadata, kManager, "OnUpdate", "System.Void", {"System.Single"});
             Install(c.hooks, c.update, target, reinterpret_cast<void*>(&InteractUpdate), "cabbird.auto-loot.update");
         }
         if (!c.updated.exchange(false, std::memory_order_acq_rel)) return Ok();
-        const auto options = c.options.load();
+        const auto* options = &c.effective;
         if (!options || !options->enabled) return Ok();
         const auto player = ReadPlayer(c.player);
+        const auto sent = c.itemPickup.Tick(*api, player, *options, GetTickCount64());
+        if (sent >= options->maxSends) return Ok();
         if (!c.chests.Ready() && !c.chestsTried) {
             c.chestsTried = true;
             if (!c.chests.Bind(c.methods, runtime)) {
@@ -380,26 +466,12 @@ CabbirdStatusV1 CABBIRD_CALL Tick(void* raw, const CabbirdIl2CppApiV1* api) noex
 
         }
 
-        std::int32_t sid{};
-
-        if (c.interactions.Run(c.methods, runtime, player, std::clamp(options->distance, 1.f, kMaximumDistance),
-            [&](std::string_view action) { return Accept(*options, action); }, true, &sid,
+        c.interactions.Run(c.methods, runtime, player, std::clamp(options->distance, 1.f, kMaximumDistance),
+            [&](std::string_view action) { return Accept(*options, action); }, true, nullptr,
             options->categories[3] != 0 ? 2 : 1,
             [&](CabbirdIl2CppObjectV1* object, std::string_view) {
-                const auto id = c.chests.IdOf(c.methods, runtime, object);
-                if (c.chests.Contains(id) || c.chests.MatchesUnit(c.methods, runtime, id)) return true;
-                // An interaction can carry an id from another space than the object index, and then
-                // only its place or its model name tells what it is.
-                const auto point = c.methods.Value<Vec3>(runtime, object, "GetWorldPosition",
-                                                          "UnityEngine.Vector3");
-                if (c.chests.NearChest({point.x, point.y, point.z}, 2.5)) return true;
-                return c.chests.NamedAsChest(c.methods, runtime, object);
-            }, options->categories[1] != 0)) {
-            const auto message = "Auto Loot: native interaction dispatched sid=" + std::to_string(sid);
-            c.core->log(c.core->user, CABBIRD_CORE_LOG_LEVEL_V1_INFO,
-                StringView(message));
-        }
-
+                return c.chests.MatchesAny(c.methods, runtime, object);
+            }, options->categories[1] != 0 && options->breakable != 0, options->gatherDistance);
         return Ok();
     } catch (const std::exception& e) { Failure(c, e.what()); }
       catch (...) { Failure(c, "Unexpected Game callback failure"); }
@@ -411,15 +483,19 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** output) n
     try {
         auto c = std::make_unique<Context>(host);
         c->core = Query<CabbirdCoreServiceV1>(host, CABBIRD_CORE_SERVICE_V1_ID);
-        c->il2cpp = Query<CabbirdIl2CppServiceV1>(host, CABBIRD_IL2CPP_SERVICE_V1_ID);
+        const auto il2cpp = sdk::Host(host).Query<CabbirdIl2CppServiceV2>(CABBIRD_IL2CPP_SERVICE_V2_ID, 2);
+        c->il2cpp = il2cpp && il2cpp->struct_size >= sizeof(CabbirdIl2CppServiceV2) ? il2cpp.get() : nullptr;
         c->metadata = Query<CabbirdUnityMetadataServiceV1>(host, CABBIRD_UNITY_METADATA_SERVICE_V1_ID);
         c->player = Query<CabbirdUnityPlayerServiceV1>(host, CABBIRD_UNITY_PLAYER_SERVICE_V1_ID);
         c->hooks = Query<CabbirdHookServiceV1>(host, CABBIRD_HOOK_SERVICE_V1_ID);
         c->windows = Query<CabbirdWindowServiceV1>(host, CABBIRD_WINDOW_SERVICE_V1_ID);
-        if (!c->core || !c->core->log || !c->il2cpp || !c->il2cpp->with_runtime ||
+        c->lifecycle = Query<CabbirdGameLifecycleServiceV1>(host, CABBIRD_GAME_LIFECYCLE_SERVICE_V1_ID);
+        if (!c->core || !c->core->log || !c->il2cpp || !c->il2cpp->with_runtime_v2 ||
             !c->player || !c->player->snapshot || !c->metadata || !c->metadata->resolve_method ||
             !HooksAvailable(c->hooks) || !c->windows || !c->windows->register_window ||
-            !c->windows->release_window || !c->windows->begin || !c->windows->end)
+            !c->windows->release_window || !c->windows->begin || !c->windows->end ||
+            !c->lifecycle || !c->lifecycle->register_stop_cleanup ||
+            !c->lifecycle->unregister_stop_cleanup)
             return Status(CABBIRD_STATUS_V1_UNAVAILABLE);
         const auto bound = c->config.Bind(host, "auto-loot-settings", Schema());
         if (!Succeeded(bound)) return bound;
@@ -431,6 +507,12 @@ CabbirdStatusV1 CABBIRD_CALL Load(const CabbirdHostApiV1* host, void** output) n
             }
         } catch (...) { Failure(*c, "Saved settings could not be restored"); }
         c->options.store(std::make_shared<const Settings>(c->settings));
+        c->effective = c->settings;
+        c->exploration.Bind(host);
+        const auto hotkeys = BindHotkeys(*c, host);
+        if (!Succeeded(hotkeys)) return hotkeys;
+        const auto registered = c->lifecycle->register_stop_cleanup(c->lifecycle->user, Cleanup, c.get(), &c->cleanup);
+        if (!Succeeded(registered)) return registered;
         *output = c.release();
         return Ok();
     } catch (...) { return Status(CABBIRD_STATUS_V1_FAILED); }
@@ -451,7 +533,13 @@ CabbirdStatusV1 CABBIRD_CALL Start(void* raw) noexcept {
 CabbirdStatusV1 CABBIRD_CALL Stop(void* raw, std::uint32_t) noexcept {
     try {
         auto& c = *static_cast<Context*>(raw); c.running.store(false, std::memory_order_release);
+        if (c.cleanup.id) {
+            const auto released = c.lifecycle->unregister_stop_cleanup(c.lifecycle->user, c.cleanup);
+            if (!Succeeded(released) && released.code != CABBIRD_STATUS_V1_NOT_FOUND) return released;
+            c.cleanup = {};
+        }
         auto status = c.update.Release(c.hooks);
+        if (!c.hotkeys.Stop()) status = Status(CABBIRD_STATUS_V1_FAILED);
         if (!c.config.Stop()) { Failure(c, "Settings could not be saved"); status = Status(CABBIRD_STATUS_V1_FAILED); }
         if (c.window.id) {
             const auto released = c.windows->release_window(c.windows->user, c.window);
@@ -468,12 +556,16 @@ void CABBIRD_CALL Unload(void* raw) noexcept {
 void CABBIRD_CALL Update(void* raw, double) noexcept {
     try {
         auto& c = *static_cast<Context*>(raw);
-        const auto options = c.options.load();
-        if (!c.running.load() || !options || !options->enabled) return;
+        if (!c.running.load()) return;
+        if (const auto desired = c.options.load()) c.effective = *desired;
+        if (!c.hotkeys.Update()) Failure(c, "Feature hotkeys could not be applied");
+        const auto* options = &c.effective;
+        if (!options->enabled) return;
+        if (c.exploration.Busy()) return;
         const auto now = GetTickCount64();
         if (now < c.next) return;
-        c.next = now + 250;
-        const auto status = c.il2cpp->with_runtime(c.il2cpp->user, Tick, &c);
+        c.next = now + static_cast<ULONGLONG>(options->interval * 1000.f);
+        const auto status = c.il2cpp->with_runtime_v2(c.il2cpp->user, Tick, &c);
         if (!Succeeded(status) && status.code != CABBIRD_STATUS_V1_UNAVAILABLE) Failure(c, "Game runtime callback was refused");
     } catch (...) {}
 }
@@ -481,17 +573,38 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1* ui) noexcept {
     try {
         auto& c = *static_cast<Context*>(raw);
         if (!ui || ui->struct_size < sizeof(*ui) || !ui->checkbox || !ui->slider_float || !c.window.id) return;
+        std::unique_lock settingsLock(c.settingsMutex);
         const auto before = c.settings;
         const WindowFrame window(c.windows, c.window);
-        if (window) {
+        if (!window) { c.hotkeys.CancelCapture(); return; }
+        {
             ui->checkbox(ui->user, StringView(c.text.Text("settings.enabled", "Enable auto loot")), &c.settings.enabled);
+            ui->checkbox(ui->user, StringView(c.text.Text("settings.items", "Loose items")), &c.settings.items);
+            ui->checkbox(ui->user, StringView(c.text.Text("settings.breakable", "Breakable resources")), &c.settings.breakable);
+            ui->slider_float(ui->user, StringView(c.text.Text("settings.interval", "Interval (s)")), &c.settings.interval, 0.f, 3.f);
+            if (ui->input_uint32) {
+                auto budget = static_cast<std::uint32_t>(c.settings.maxSends);
+                if (ui->input_uint32(ui->user, StringView(c.text.Text("settings.budget", "Interactions per tick")), &budget, 1, 1))
+                    c.settings.maxSends = static_cast<int>(std::clamp(budget, 1u, 8u));
+            }
             ui->slider_float(ui->user, StringView(c.text.Text("settings.distance", "Distance (m)")), &c.settings.distance, 1.f, kMaximumDistance);
+    c.settings.gatherDistance = std::clamp(c.settings.gatherDistance, 1.f, kMaximumGather);
+    ui->slider_float(ui->user,
+                     StringView(c.text.Text("settings.gather_distance", "Gathering distance (m)")),
+                     &c.settings.gatherDistance, 1.f, kMaximumGather);
             c.settings.distance = std::clamp(c.settings.distance, 1.f, kMaximumDistance);
             ui->checkbox(ui->user, StringView(c.text.Text("settings.chests", "Enemy chests")), &c.settings.categories[0]);
             ui->checkbox(ui->user, StringView(c.text.Text("settings.collections", "Collections")), &c.settings.categories[1]);
             ui->checkbox(ui->user, StringView(c.text.Text("settings.astraxioms", "Astraxioms")), &c.settings.categories[2]);
-
-
+            ui->checkbox(ui->user, StringView(c.text.Text("settings.books", "Books and voice records")), &c.settings.books);
+            ui->checkbox(ui->user, StringView(c.text.Text("items.material", "Materials and food")), &c.settings.itemCategories[0]);
+            ui->checkbox(ui->user, StringView(c.text.Text("items.pet", "Kibo")), &c.settings.itemCategories[1]);
+            ui->checkbox(ui->user, StringView(c.text.Text("items.currency", "Currency")), &c.settings.itemCategories[2]);
+            ui->checkbox(ui->user, StringView(c.text.Text("items.building", "Home buildings")), &c.settings.itemCategories[3]);
+            ui->checkbox(ui->user, StringView(c.text.Text("items.egg", "Kibo eggs")), &c.settings.itemCategories[4]);
+            ui->checkbox(ui->user, StringView(c.text.Text("items.equipment", "Equipment")), &c.settings.itemCategories[5]);
+            ui->checkbox(ui->user, StringView(c.text.Text("items.quest", "Quest items")), &c.settings.itemCategories[6]);
+            ui->checkbox(ui->user, StringView(c.text.Text("items.tool", "Gathering tools")), &c.settings.itemCategories[7]);
     ui->checkbox(ui->user, StringView(c.text.Text("settings.default-all", "All default interactions")),
         &c.settings.categories[3]);
         }
@@ -499,6 +612,8 @@ void CABBIRD_CALL Draw(void* raw, const CabbirdUiServiceV1* ui) noexcept {
             c.options.store(std::make_shared<const Settings>(c.settings));
             if (!c.config.Queue(Json(c.settings))) Failure(c, "Settings could not be queued for saving");
         }
+        settingsLock.unlock();
+        c.hotkeys.Draw(ui);
     } catch (...) {}
 }
 } // namespace

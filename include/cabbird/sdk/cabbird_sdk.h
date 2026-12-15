@@ -41,6 +41,7 @@
 #include "cabbird/sdk/services/il2cpp.h"
 #include "cabbird/sdk/services/game_lifecycle.h"
 #include "cabbird/sdk/services/unity_metadata.h"
+#include "cabbird/sdk/services/unity_method_hook.h"
 /* services/azur.h (Anomaly sdk/services/nte.h) is deliberately NOT included: it is 586 lines
  * of NTE service tables and ~80 CabbirdNte* types with no framework-level part, and NTE-specific
  * content is excluded.  The Unity profile layer defines its own services. */

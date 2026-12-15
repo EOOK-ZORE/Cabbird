@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "hotkeys.unavailable": "此快捷鍵無法使用，請改用其他組合",
+    "plugin.description": "讓玩家造成的傷害必定暴擊，仍須具備基礎暴擊率；不影響其他攻擊者，並保留啟用設定",
+    "window.title": "必定暴擊",
+    "settings.enabled": "必定暴擊",
+    "settings.reset": "重置為正常",
+    "log.missing_services": "必定暴擊：所需宿主服務不可用：{0}",
+    "log.mismatch": "必定暴擊：遊戲中繼資料與相容 Profile 不符",
+    "log.hook": "必定暴擊：鉤子安裝失敗",
+    "log.ready": "必定暴擊：暴擊鉤子已安裝",
+    "log.profile": "必定暴擊：相容 Profile 不可用",
+    "log.save_failed": "必定暴擊設定無法排隊儲存",
+    "log.draw_failed": "必定暴擊視窗更新失敗",
+    "hotkeys.title": "快捷鍵",
+    "hotkeys.listening": "請按下快捷鍵…",
+    "hotkeys.clear": "清除",
+    "hotkeys.control": "Ctrl",
+    "hotkeys.shift": "Shift",
+    "hotkeys.alt": "Alt",
+    "hotkeys.super": "Win",
+    "hotkeys.hold": "按住",
+    "hotkeys.unbound": "未綁定",
+    "hotkeys.key-code": "按鍵 {0}",
+    "hotkeys.mouse": "滑鼠 {0}"
+  }
+}

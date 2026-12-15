@@ -3,7 +3,7 @@
   "id": "cabbird.better-pose",
   "name": "Better Pose",
   "description": "Adjusts character animation rate and pause state, applies joint poses and body offsets, and plays MMD motion, expression, camera, and music tracks.",
-  "author": "Cabbird",
+  "author": "Cabbird / CarolBicsi",
   "license": "AGPL-3.0-only",
   "version": "1.0.0",
   "entry": "plugin.dll",
@@ -84,6 +84,8 @@
   "capabilities": [
     "ui",
     "ui-window",
+    "ui-overlay",
+    "ui-overlay-persistent",
     "input",
     "memory-read",
     "unity-il2cpp",

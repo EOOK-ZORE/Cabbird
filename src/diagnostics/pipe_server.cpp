@@ -1,3 +1,4 @@
+#include "cabbird/obfuscated_literal.hpp"
 #include "cabbird/unitymem_compat.hpp"
 #include "cabbird/pipe_server.hpp"
 
@@ -14,7 +15,7 @@ namespace {
 
 void LogPipeError(const Analyzer& analyzer, DWORD error) noexcept {
     try {
-        std::ofstream error_log(analyzer.Root() / L"cabbird-pipe-error.log", std::ios::app);
+        std::ofstream error_log(analyzer.Root() / CABBIRD_TEXT(L"cabbird-pipe-error.log"), std::ios::app);
         error_log << "pipe service error=" << error << '\n';
     } catch (...) {
     }

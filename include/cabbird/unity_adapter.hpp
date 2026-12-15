@@ -4,6 +4,7 @@
 #include <filesystem>
 #include "cabbird/sdk/cabbird_sdk.h"
 #include "cabbird/unity_navigation_input_policy.hpp"
+#include "cabbird/unity_build_profile.hpp"
 
 #include <Windows.h>
 
@@ -165,6 +166,7 @@ public:
     [[nodiscard]] std::uintptr_t DispatchAddress() const noexcept;
     [[nodiscard]] const std::string& FrameClockProfilePath() const noexcept;
     [[nodiscard]] const std::string& LastError() const noexcept;
+    [[nodiscard]] std::vector<UnityProfileMethodEvidence> MethodEvidence() const;
 
     // Consulted before the plugins are pumped on a frame, and skipped when it returns false.
     // This is the frame clock's own admission gate, separate from the plugin layer's enablement:

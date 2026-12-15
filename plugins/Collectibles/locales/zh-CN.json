@@ -2,6 +2,8 @@
   "schemaVersion": 1,
   "locale": "zh-CN",
   "messages": {
+    "label.count": "{0} ({1})",
+    "hotkeys.unavailable": "请选择其他快捷键",
     "window.title": "收集物",
     "plugin.description": "扫描当前已准备地图的静态目标，再逐个传送并调用已支持的原生收集交互仅本次目标匹配的服务器完成与奖励回包计为已收集",
     "settings.chests": "宝箱",
@@ -24,6 +26,9 @@
     "queue.progress": "{0} 个目标；当前第 {5} 个；已访问 {1}；本次奖励确认 {2}；跳过 {3}（状态未知超时 {4}）",
     "log.scan_complete": "收集物扫描完成：{0}",
     "log.scan_failed": "收集物扫描失败：{0}",
+    "log.scan_requested": "已请求扫描收集物",
+    "log.scan_waiting_player": "收集物扫描正在等待玩家状态：{0}",
+    "log.scan_started": "已开始扫描当前地图的收集物",
     "log.interaction_skipped": "收集物交互已跳过：{0}",
     "completion.complete": "物体完成态，奖励未确认",
     "completion.incomplete": "未完成",
@@ -73,6 +78,17 @@
     "queue.map_invalid": "地图已变化或扫描尚未完成，请重新扫描后继续",
     "route.already_complete": "原已完成，已跳过",
     "route.not_spawned": "当前未生成，奖励未确认",
-    "log.target_result": "收集目标结果：{0}"
+    "log.target_result": "收集目标结果：{0}",
+    "hotkeys.title": "快捷键",
+    "hotkeys.listening": "按下按键",
+    "hotkeys.clear": "清除",
+    "hotkeys.control": "Ctrl",
+    "hotkeys.shift": "Shift",
+    "hotkeys.alt": "Alt",
+    "hotkeys.super": "Super",
+    "hotkeys.hold": "按住",
+    "hotkeys.unbound": "未绑定",
+    "hotkeys.key-code": "按键 {0}",
+    "hotkeys.mouse": "鼠标 {0}"
   }
 }

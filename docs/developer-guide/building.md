@@ -5,6 +5,9 @@
 需要 Windows x64、Visual Studio C++ 工具链和 CMake 3.22+。默认配置为 C++20 / C11，
 只提供 `Debug` 与 `RelWithDebInfo`。
 
+默认构建与运行包不包含 Python 助手及其运行环境。`tools/release_bot/`、`tools/craft_bot/`
+保留独立脚本源码；需要使用时在构建包之外准备环境，并在 RouteCapture 中配置外部命令。
+
 工具链版本决定预设。装了 Visual Studio 2026（`vswhere` 报告主版本 18）时，脚本用
 `windows-vs2026`；否则用 `windows-vs2022`。两个预设都是原生 Visual Studio 生成器，
 差别只有生成器名与输出目录。
@@ -119,6 +122,9 @@ cmake --build .build/windows-vs2022 --config RelWithDebInfo --target cabbird_pla
 | `Symbols` | 已发布 PE 对应的唯一命名 PDB |
 
 四个组件都安装 `LICENSE`、`NOTICE` 和第三方许可证。开发夹具不随运行包发布。
+
+仅更新插件包时可安装 `PluginRuntime` 组件，输出同一组插件 DLL、manifest、本地化与兼容资料。
+该组件不在默认安装中重复执行，适用于已有运行包的插件更新。
 
 离线校验插件包：`cabbird-plugin validate C:/path/to/plugin`；`pack`、`bundle` 用法见 [工具说明](../../tools/README.md)。
 

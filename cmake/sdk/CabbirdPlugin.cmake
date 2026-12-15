@@ -43,7 +43,7 @@ function(cabbird_add_plugin target)
         # static-TLS objects and a zombie .tls section across rebuilds.
         target_compile_options(${target} PRIVATE
             /W4
-            $<$<COMPILE_LANGUAGE:C,CXX>:/Zc:threadSafeInit->
+            $<$<COMPILE_LANGUAGE:CXX>:/Zc:threadSafeInit->
             $<$<COMPILE_LANGUAGE:CXX>:/permissive->)
         target_link_options(${target} PRIVATE /INCREMENTAL:NO)
         if(NOT CABBIRD_C_ONLY)
@@ -69,9 +69,15 @@ function(cabbird_add_plugin target)
     endif()
     set_property(GLOBAL APPEND PROPERTY CABBIRD_RELEASE_PLUGIN_TARGETS "${target}")
     set(cabbird_install_directory "Cabbird/plugins/${CABBIRD_PACKAGE_NAME}")
+    # Plugin hot updates must not overwrite a running launcher or Core image.
+    foreach(cabbird_install_component IN ITEMS GameRuntime PluginRuntime)
+    set(cabbird_install_options)
+    if(cabbird_install_component STREQUAL "PluginRuntime")
+        set(cabbird_install_options EXCLUDE_FROM_ALL)
+    endif()
     install(TARGETS ${target}
-        RUNTIME DESTINATION "${cabbird_install_directory}" COMPONENT GameRuntime
-        LIBRARY DESTINATION "${cabbird_install_directory}" COMPONENT GameRuntime)
+        RUNTIME DESTINATION "${cabbird_install_directory}" COMPONENT ${cabbird_install_component} ${cabbird_install_options}
+        LIBRARY DESTINATION "${cabbird_install_directory}" COMPONENT ${cabbird_install_component} ${cabbird_install_options})
     install(CODE "
         execute_process(COMMAND \"${CMAKE_COMMAND}\"
             \"-DCABBIRD_PACKAGE_SOURCE=${cabbird_package_source}\"
@@ -79,5 +85,6 @@ function(cabbird_add_plugin target)
             \"-DCABBIRD_PACKAGE_DIRECTORY=\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${cabbird_install_directory}\"
             -P \"${cabbird_sync_script}\"
             COMMAND_ERROR_IS_FATAL ANY)
-        " COMPONENT GameRuntime)
+        " COMPONENT ${cabbird_install_component} ${cabbird_install_options})
+    endforeach()
 endfunction()

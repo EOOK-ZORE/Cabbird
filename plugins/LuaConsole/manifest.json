@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "id": "cabbird.lua-console",
+  "name": "Lua Console",
+  "description": "Run a local Lua script from plugin storage in the game Lua VM.",
+  "author": "Cabbird",
+  "license": "AGPL-3.0-only",
+  "version": "1.0.0",
+  "entry": "plugin.dll",
+  "audience": "developer",
+  "api": { "major": 1, "minMinor": 0, "maxMinor": 0 },
+  "games": ["ap"],
+  "builds": ["ap-*"],
+  "loadPhase": "game-ready",
+  "services": [
+    { "id": "cabbird.core", "minVersion": 1, "optional": true },
+    { "id": "cabbird.ui", "minVersion": 1 },
+    { "id": "cabbird.window", "minVersion": 1 },
+    { "id": "cabbird.localization", "minVersion": 1 },
+    { "id": "cabbird.config", "minVersion": 1 },
+    { "id": "cabbird.storage", "minVersion": 1 },
+    { "id": "cabbird.scheduler", "minVersion": 1 },
+    { "id": "cabbird.unity.il2cpp", "minVersion": 1 }
+  ],
+  "capabilities": ["ui", "ui-window", "configuration", "storage", "scheduler", "unity-il2cpp"]
+}

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
-  "id": "cabbird.status-bar",
+  "id": "b1ank.status-bar",
   "name": "Status Bar",
   "description": "A glass status bar with frame rate, 1% low, clock, memory load, CPU load, frequency and power, and GPU load, frequency, temperature and power.",
-  "author": "b1ank / Cabbird",
+  "author": "b1ank",
   "license": "AGPL-3.0-only",
   "version": "1.0.0",
   "entry": "plugin.dll",
@@ -21,6 +21,6 @@
     { "id": "cabbird.core", "minVersion": 1, "optional": true }
   ],
   "capabilities": [
-    "ui", "ui-font", "ui-texture", "ui-overlay", "configuration", "scheduler"
+    "ui", "ui-font", "ui-texture", "ui-overlay", "ui-overlay-persistent", "configuration", "scheduler"
   ]
 }

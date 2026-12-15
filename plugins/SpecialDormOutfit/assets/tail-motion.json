@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "unit": 104030,
+  "source": [
+    "MidTailWeibaA01",
+    "MidTailWeibaA02",
+    "MidTailWeibaA03",
+    "MidTailWeibaA04",
+    "MidTailWeibaA05",
+    "MidTailWeibaA06",
+    "MidTailWeibaA07"
+  ],
+  "target": [
+    "MIdClothTailA01",
+    "MIdClothTailA02",
+    "MIdClothTailA03",
+    "MIdClothTailA04",
+    "MIdClothTailA05",
+    "MIdClothTailA06",
+    "MIdClothTailA07",
+    "MIdClothTailA08"
+  ]
+}

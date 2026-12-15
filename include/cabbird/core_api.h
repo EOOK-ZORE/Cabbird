@@ -52,6 +52,7 @@ typedef struct CabbirdStartInfo {
 } CabbirdStartInfo;
 
 #define CABBIRD_START_INFO_V1_SIZE 56u
+#define CABBIRD_START_FLAG_COMPATIBILITY_MODE 0x00000001u
 
 typedef struct CabbirdRuntimeStateInfo {
     uint32_t struct_size;

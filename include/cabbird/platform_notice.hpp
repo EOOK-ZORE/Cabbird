@@ -10,7 +10,7 @@
 
 namespace cabbird {
 
-// The first-launch notice is authored as Markdown and rendered by the shell.
+// The startup notice is authored as Markdown and rendered by the shell.
 // Only the subset below is understood.
 enum class NoticeBlockKind : std::uint8_t {
     // "# text".
@@ -78,6 +78,10 @@ struct NoticeDocument final {
 // Localized document, then English; nothing when neither exists.
 [[nodiscard]] std::optional<NoticeDocument> LoadNoticeDocument(
     const std::filesystem::path& root, std::string_view document,
+    std::string_view locale_name, std::uint32_t version);
+
+// Decodes the compiled-in startup notice for the active locale (falling back to English).
+[[nodiscard]] std::optional<NoticeDocument> LoadEmbeddedNoticeDocument(
     std::string_view locale_name, std::uint32_t version);
 
 [[nodiscard]] std::filesystem::path NoticeDocumentPath(

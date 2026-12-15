@@ -31,7 +31,7 @@
     },
     {
       "id": "cabbird.unity.il2cpp",
-      "minVersion": 1
+      "minVersion": 2
     },
     {
       "id": "cabbird.unity.metadata",
@@ -42,7 +42,7 @@
       "minVersion": 1
     },
     {
-      "id": "cabbird.interop.hook",
+      "id": "cabbird.unity.method-hook",
       "minVersion": 1
     },
     {
@@ -60,6 +60,22 @@
     {
       "id": "cabbird.game-lifecycle",
       "minVersion": 1
+    },
+    {
+      "id": "cabbird.profile",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.json",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.ipc",
+      "minVersion": 1
     }
   ],
   "capabilities": [
@@ -70,9 +86,19 @@
     "unity-player-snapshot",
     "interop-hook",
     "configuration",
-    "scheduler"
+    "scheduler",
+    "json",
+    "input",
+    "ipc"
   ],
   "id": "cabbird.auto-puzzle",
   "name": "Auto Puzzle",
-  "description": "Extends nearby puzzle loading up to 200 m and completes supported puzzles through native methods."
+  "description": "Extends nearby puzzle loading up to 200 m and completes supported puzzles through native methods.",
+  "dependencies": [
+    {
+      "id": "cabbird.exploration-tools",
+      "version": ">=1.0.0",
+      "optional": true
+    }
+  ]
 }

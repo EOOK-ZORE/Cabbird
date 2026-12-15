@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-TW",
+  "messages": {
+    "window.title": "IL2CPP 匯出",
+    "plugin.description": "匯出 IL2CPP 型別、方法、屬性、介面、中繼資料及資源 / Lua 清單",
+    "settings.fields": "欄位（名稱、型別、偏移）",
+    "settings.methods": "方法（含簽名、RVA）",
+    "settings.properties": "屬性（型別、存取器）",
+    "settings.interfaces": "實現的介面",
+    "settings.metadata": "恢復明文中繼資料",
+    "settings.class-filter": "類過濾（子串，留空=全部；設了才適合大映象）",
+    "settings.filter": "方法程式集篩選",
+    "settings.output": "輸出檔案",
+    "settings.metadata-path": "中繼資料檔案路徑",
+    "settings.catalog-path": "資源 / Lua 清單目錄",
+    "action.dump": "立即匯出",
+    "action.metadata": "僅匯出中繼資料",
+    "action.all-images": "全部方法程式集",
+    "action.catalog": "匯出資源 / Lua 清單",
+    "action.open-catalog": "開啟清單目錄",
+    "action.copy-index": "複製索引路徑",
+    "error.path-action": "路徑操作失敗：{0}",
+    "log.catalog-failed": "資源清單匯出失敗：{0}",
+    "log.catalog-written": "已將 {0} 個資源和 {1} 個 Lua 模組寫入 {2}"
+  }
+}

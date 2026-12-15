@@ -47,6 +47,6 @@ set(CABBIRD_MANUAL_MAP_TLS_FREE_TARGETS
 foreach(target IN LISTS CABBIRD_MANUAL_MAP_TLS_FREE_TARGETS)
     if(TARGET ${target})
         target_compile_options(${target} PRIVATE
-            $<$<COMPILE_LANGUAGE:C,CXX>:/Zc:threadSafeInit->)
+            $<$<COMPILE_LANGUAGE:CXX>:/Zc:threadSafeInit->)
     endif()
 endforeach()

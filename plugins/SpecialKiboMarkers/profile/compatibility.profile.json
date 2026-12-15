@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "game": "ap",
+  "module": "GameAssembly.dll",
+  "section": "il2cpp",
+  "contract": "special-kibo-map-scan-v1",
+  "layout": {
+    "objectClass": 0,
+    "listCount": 24,
+    "listItems": 16,
+    "arrayLength": 24,
+    "optionalHas": 0,
+    "optionalValue": 4,
+    "optionalWideValue": 8,
+    "coverageRadiusMeters": 96
+  },
+  "symbols": []
+}

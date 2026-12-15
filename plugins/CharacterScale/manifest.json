@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 2,
+  "id": "cabbird.character-scale",
+  "name": "Character Scale",
+  "author": "Cabbird",
+  "license": "AGPL-3.0-only",
+  "version": "1.4.1",
+  "description": "Enlarges or shrinks the controlled character's model through UnityEngine.Transform.localScale, with a slider, an exact numeric field, arrow keys and no upper limit. An optional camera follow moves the camera back so the model keeps its on-screen size. Each model keeps its own original size, so photo mode and the world character do not compound. A configurable hotkey toggles the window and is unbound by default. Restores the original size when disabled or stopped.",
+  "entry": "plugin.dll",
+  "api": {
+    "major": 1,
+    "minMinor": 0,
+    "maxMinor": 0
+  },
+  "games": [
+    "ap"
+  ],
+  "builds": [
+    "ap-*"
+  ],
+  "loadPhase": "game-ready",
+  "services": [
+    {
+      "id": "cabbird.ui",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.localization",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.config",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.input",
+      "minVersion": 1,
+      "optional": true
+    },
+    {
+      "id": "cabbird.scheduler",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.window",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.unity.il2cpp",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.unity.metadata",
+      "minVersion": 1,
+      "optional": true
+    },
+    {
+      "id": "cabbird.interop.hook",
+      "minVersion": 1,
+      "optional": true
+    },
+    {
+      "id": "cabbird.game-lifecycle",
+      "minVersion": 1
+    },
+    {
+      "id": "cabbird.unity.transform",
+      "minVersion": 1,
+      "optional": true
+    },
+    {
+      "id": "cabbird.unity.player",
+      "minVersion": 1,
+      "optional": true
+    },
+    {
+      "id": "cabbird.core",
+      "minVersion": 1,
+      "optional": true
+    }
+  ],
+  "capabilities": [
+    "ui",
+    "ui-window",
+    "input",
+    "configuration",
+    "scheduler",
+    "unity-il2cpp",
+    "unity-metadata",
+    "interop-hook",
+    "unity-transform",
+    "unity-player-snapshot"
+  ]
+}
